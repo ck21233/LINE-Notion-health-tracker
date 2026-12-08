@@ -20,7 +20,7 @@ LINE 的回覆訊息不計費，Notion API 和 Apps Script 也免費，所以多
 
    ```json
    {
-     "U對方的LINE_User_ID": {
+     "U換成LINE_User_ID": {
        "name": "（名字）",
        "daily": "....",
        "meal": "....",

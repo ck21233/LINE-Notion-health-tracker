@@ -136,7 +136,7 @@ function parseChart_(t) {
   return { type: 'chart', kind: CHART_KINDS_[m[1]], days: d };
 }
 
-/** 「體重 107.1」「水 500」「睡 7.5 運動 30」「體重 107 體脂 30%」 */
+/** 「體重 65.5」「水 500」「睡 7.5 運動 30」「體重 65 體脂 25%」 */
 function parseMetrics_(t) {
   const allAliases = [];
   CONFIG.METRICS.forEach((x) => x.aliases.forEach((a) => allAliases.push(a)));

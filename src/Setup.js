@@ -170,7 +170,7 @@ function setupCreateDatabases() {
 
   const entry = { name: '（名字）', daily: daily.id, meal: meal.id, food: food.id };
   if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';
-  console.log('✅ 三個資料庫都建好了！把下面這段加進指令碼屬性 USERS（key 換成對方的 LINE User ID）：\n\n' +
-    JSON.stringify({ 'U對方的LINE_User_ID': entry }, null, 2) +
+  console.log('✅ 三個資料庫都建好了！把下面這段加進指令碼屬性 USERS（key 換成使用者的 LINE User ID，name 填名字）：\n\n' +
+    JSON.stringify({ 'U換成LINE_User_ID': entry }, null, 2) +
     '\n\n完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
 }
