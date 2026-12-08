@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>Thumbnail</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1280px;height:720px;overflow:hidden}
+body{font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;background:#101418;color:#fff;position:relative}
+.bg{position:absolute;inset:0;background:radial-gradient(circle at 78% 40%,#06c75533 0,transparent 55%),radial-gradient(circle at 10% 100%,#257de033 0,transparent 50%)}
+.left{position:absolute;left:70px;top:90px;width:640px}
+.tag{display:inline-block;background:#06c755;color:#04210f;font-weight:900;font-size:30px;padding:8px 22px;border-radius:40px}
+h1{font-size:104px;line-height:1.12;font-weight:900;margin-top:34px;letter-spacing:2px}
+h1 .g{color:#06c755}
+.sub{font-size:38px;font-weight:700;color:#c9d1d9;margin-top:30px}
+.chips{margin-top:40px;display:flex;gap:14px;flex-wrap:wrap}
+.chip{font-size:26px;font-weight:700;border:3px solid #3a444f;border-radius:14px;padding:6px 16px;color:#e6edf3}
+.phone{position:absolute;right:70px;top:50px;width:430px;height:620px;background:#8cabd9;border-radius:46px;border:12px solid #1c2229;overflow:hidden;box-shadow:0 30px 80px #0009}
+.bar{background:#1c2229;color:#fff;font-size:24px;font-weight:700;padding:14px 22px}
+.msgs{padding:22px 18px;display:flex;flex-direction:column;gap:16px}
+.me{align-self:flex-end;background:#06c755;color:#04210f;font-size:27px;font-weight:700;padding:12px 18px;border-radius:22px 22px 4px 22px}
+.bot{align-self:flex-start;background:#fff;color:#191919;font-size:23px;line-height:1.45;padding:14px 18px;border-radius:22px 22px 22px 4px;max-width:340px}
+.bot b{font-size:25px}
+.chart{background:#fff;border-radius:18px;padding:10px 12px;align-self:flex-start;width:340px}
+.chart .t{color:#191919;font-size:19px;font-weight:700;margin-bottom:4px}
+</style></head><body>
+<div class="bg"></div>
+<div class="left">
+  <span class="tag">LINE Bot × Notion</span>
+  <h1>傳一句話<br><span class="g">自動記錄</span><br>飲食健康</h1>
+  <div class="sub">免架伺服器・完全免費</div>
+  <div class="chips"><span class="chip">🍱 飲食</span><span class="chip">⚖️ 體重</span><span class="chip">💧 喝水</span><span class="chip">📈 圖表</span></div>
+</div>
+<div class="phone">
+  <div class="bar">‹ 健康紀錄 Bot</div>
+  <div class="msgs">
+    <div class="me">早餐 鮪魚飯糰</div>
+    <div class="bot"><b>✅ 🍳早餐：鮪魚飯糰</b><br>193 kcal｜蛋白 5.1g<br>📊 今日 193 / 1800 kcal</div>
+    <div class="me">體重圖</div>
+    <div class="chart"><div class="t">體重 (kg)｜最近 30 天</div>
+      <svg width="316" height="120" viewBox="0 0 316 120">
+        <g stroke="#e6e6e6" stroke-width="1"><line x1="0" y1="20" x2="316" y2="20"/><line x1="0" y1="60" x2="316" y2="60"/><line x1="0" y1="100" x2="316" y2="100"/></g>
+        <line x1="0" y1="96" x2="316" y2="96" stroke="#8a8a8a" stroke-width="2" stroke-dasharray="8 6"/>
+        <polyline fill="none" stroke="#257de0" stroke-width="4" stroke-linejoin="round" points="6,18 46,26 86,24 126,38 166,44 206,52 246,58 286,64 310,70"/>
+        <g fill="#257de0"><circle cx="6" cy="18" r="5"/><circle cx="126" cy="38" r="5"/><circle cx="246" cy="58" r="5"/><circle cx="310" cy="70" r="5"/></g>
+      </svg>
+    </div>
+  </div>
+</div>
+</body></html>

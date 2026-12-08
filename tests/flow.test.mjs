@@ -1,0 +1,211 @@
+// 端到端流程測試：用假的 Notion / LINE 跑真正的 src/ 程式。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeFakeNotion, loadApp, setupScreenshotDbs } from './harness.mjs';
+
+const UID = 'Utestuser000000000000000000000001';
+// 2026-12-08 12:00 台北時間
+const NOON = Date.UTC(2026, 11, 8, 4, 0, 0);
+
+function setup() {
+  const notion = makeFakeNotion();
+  const ids = setupScreenshotDbs(notion);
+  const app = loadApp({ notion, now: NOON });
+  app.props.LINE_CHANNEL_ACCESS_TOKEN = 'line-token';
+  app.props.NOTION_TOKEN = 'notion-token';
+  app.props.WEBHOOK_KEY = 'secret';
+  app.props.USERS = JSON.stringify({
+    [UID]: { name: '測試', daily: `https://www.notion.so/ws/Health-${ids.daily}?v=123`, meal: ids.meal, food: ids.food },
+  });
+  // 食物庫既有資料
+  notion.createPage(ids.food, {
+    食物名稱: { title: [{ text: { content: '鮪魚飯糰' } }] },
+    '熱量 (kcal)': { number: 193 }, '蛋白質 (g)': { number: 5.1 }, '脂肪 (g)': { number: 0.9 }, '碳水 (g)': { number: 32.9 }, '鈉 (mg)': { number: 201 },
+  });
+  notion.createPage(ids.food, { 食物名稱: { title: [{ text: { content: '大蒜雞胸肉' } }] }, '熱量 (kcal)': { number: 223.8 }, '蛋白質 (g)': { number: 42.3 } });
+  notion.createPage(ids.food, { 食物名稱: { title: [{ text: { content: '湖鹽雞胸肉' } }] }, '熱量 (kcal)': { number: 232.6 }, '蛋白質 (g)': { number: 42.3 } });
+
+  const send = (text) => {
+    app.lineCalls.length = 0;
+    app.run(`doPost(${JSON.stringify({
+      parameter: { key: 'secret' },
+      postData: { contents: JSON.stringify({ events: [{ type: 'message', webhookEventId: Math.random().toString(), replyToken: 'rt', source: { type: 'user', userId: UID }, message: { type: 'text', text } }] }) },
+    })})`);
+    const reply = app.lineCalls.find((c) => c.url.endsWith('/message/reply'));
+    assert.ok(reply, '應該要回覆訊息：' + text);
+    return reply.body.messages;
+  };
+  const lastText = (msgs) => msgs[msgs.length - 1].text;
+  const live = (db) => Object.values(notion.pages).filter((p) => p.dbId === db && !p.archived);
+  return { notion, ids, app, send, lastText, live };
+}
+
+test('食物庫品項：寫入飲食明細並關聯到當天，建立每日紀錄', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const t = lastText(send('早餐 鮪魚飯糰 x2'));
+  assert.match(t, /早餐：鮪魚飯糰 ×2/);
+  assert.match(t, /386 kcal/);
+  assert.match(t, /今日累計/);
+
+  const days = live(ids.daily);
+  assert.equal(days.length, 1);
+  assert.equal(notion.val(days[0], 'Title'), '261208');
+  assert.equal(notion.val(days[0], '日期'), '2026-12-08');
+
+  const meals = live(ids.meal);
+  assert.equal(meals.length, 1);
+  const m = meals[0];
+  assert.equal(notion.val(m, '吃了啥?'), '鮪魚飯糰 ×2');
+  assert.equal(notion.val(m, '熱量 (kcal)'), 386);
+  assert.equal(notion.val(m, '蛋白質 (g)'), 10.2);
+  assert.equal(notion.val(m, '鈉 (mg)'), 402);
+  assert.deepEqual(notion.val(m, '餐別'), { name: '早餐' });
+  assert.deepEqual(notion.val(m, '估算方式'), { name: '食物庫' });
+  assert.deepEqual(notion.val(m, '每日記錄'), [{ id: days[0].id }]);
+});
+
+test('手動輸入新食物：自動存進食物庫；撤銷會一起移除', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const t = lastText(send('點心 大腸包小腸 550/17/30/58/950/1.5'));
+  assert.match(t, /已存進食物庫/);
+  const food = live(ids.food).find((p) => notion.val(p, '食物名稱') === '大腸包小腸');
+  assert.ok(food);
+  assert.equal(notion.val(food, '膳食纖維 (g)'), 1.5);
+  assert.deepEqual(notion.val(live(ids.meal)[0], '估算方式'), { name: '手動輸入' });
+
+  assert.match(lastText(send('撤銷')), /已撤銷：點心 大腸包小腸/);
+  assert.equal(live(ids.meal).length, 0);
+  assert.ok(!live(ids.food).some((p) => notion.val(p, '食物名稱') === '大腸包小腸'));
+  assert.match(lastText(send('撤銷')), /沒有可以撤銷/);
+});
+
+test('食物庫找不到 → 提示輸入格式；多個符合 → 按鈕選擇', () => {
+  const { send, lastText } = setup();
+  assert.match(lastText(send('午餐 牛肉麵')), /找不到「牛肉麵」/);
+  const msgs = send('午餐 雞胸肉 x2');
+  assert.match(lastText(msgs), /2 個項目符合/);
+  const labels = msgs[0].quickReply.items.map((i) => i.action.text);
+  assert.deepEqual(labels.sort(), ['午餐 大蒜雞胸肉 x2', '午餐 湖鹽雞胸肉 x2']);
+});
+
+test('只打食物名稱 → 餐別按鈕（中午先建議午餐）', () => {
+  const { send, lastText } = setup();
+  const msgs = send('鮪魚飯糰');
+  assert.match(lastText(msgs), /記在哪一餐/);
+  assert.equal(msgs[0].quickReply.items[0].action.text, '午餐 鮪魚飯糰');
+  assert.match(lastText(send('你好')), /看不懂/);
+});
+
+test('多行一次記錄', () => {
+  const { send, lastText, live, ids } = setup();
+  const t = lastText(send('早餐 鮪魚飯糰\n高纖豆漿300ml 118.2/11.7/5.4/9.6\n水 500'));
+  assert.equal(live(ids.meal).length, 2);
+  assert.match(t, /飲水 \+500 ml → 今天共 500/);
+  assert.match(t, /311.2 \/ 2000 kcal/);
+});
+
+test('身體數據：累加、覆寫、與上次比較、撤銷還原', () => {
+  const { send, lastText, live, ids, notion, app } = setup();
+  // 前一天的體重
+  app.clock.now = NOON - 86400000;
+  send('體重 108');
+  app.clock.now = NOON;
+  const t = lastText(send('體重 107.1'));
+  assert.match(t, /上次 108，-0.9/);
+
+  send('水 500');
+  send('水 300');
+  const day = live(ids.daily).find((p) => notion.val(p, '日期') === '2026-12-08');
+  assert.equal(notion.val(day, '飲水量'), 800);
+  send('撤銷');
+  assert.equal(notion.val(day, '飲水量'), 500);
+  send('睡 7.5');
+  assert.equal(notion.val(day, '睡眠時間'), 7.5);
+  send('備註 聚餐');
+  send('備註 喝酒');
+  assert.equal(notion.val(day, '備註'), '聚餐；喝酒');
+});
+
+test('凌晨 4 點前算前一天', () => {
+  const { send, live, ids, notion, app } = setup();
+  app.clock.now = Date.UTC(2026, 11, 8, 18, 30); // 台北 12/9 02:30
+  send('宵夜 鮪魚飯糰');
+  assert.equal(notion.val(live(ids.meal)[0], '日期'), '2026-12-08');
+});
+
+test('今日小結與目標', () => {
+  const { send, lastText } = setup();
+  send('目標 熱量 1800 蛋白 120');
+  send('早餐 鮪魚飯糰');
+  send('體重 107.1');
+  const t = lastText(send('今天'));
+  assert.match(t, /12\/8（二）/);
+  assert.match(t, /熱量 193 \/ 1800 kcal/);
+  assert.match(t, /早餐（193 kcal）：鮪魚飯糰/);
+  assert.match(t, /體重 107.1 kg/);
+  assert.match(t, /還可以吃 1607 kcal/);
+  assert.match(lastText(send('目標')), /熱量：1800 kcal/);
+});
+
+test('查詢與新增食物', () => {
+  const { send, lastText } = setup();
+  assert.match(lastText(send('查 雞胸')), /2 筆/);
+  assert.match(lastText(send('新增食物 茶葉蛋 70/6/5/1')), /已存進食物庫/);
+  assert.match(lastText(send('新增食物 茶葉蛋 70/6/5/1')), /已經有/);
+  assert.match(lastText(send('早餐 茶葉蛋')), /70 kcal/);
+});
+
+test('圖表：資料不足與正常產生', () => {
+  const { send, lastText, app } = setup();
+  assert.match(lastText(send('體重圖')), /資料還不夠/);
+  for (let i = 5; i >= 0; i--) {
+    app.clock.now = NOON - i * 86400000;
+    send(`體重 ${110 - i * 0.5}`);
+    send('早餐 鮪魚飯糰');
+    send(`水 ${1500 + i * 100}`);
+  }
+  app.clock.now = NOON;
+  send('體脂 30');
+  send('目標 體重 95');
+
+  let msgs = send('體重圖');
+  assert.equal(msgs[0].type, 'image');
+  assert.equal(msgs[0].originalContentUrl, 'https://lh3.googleusercontent.com/d/file1');
+  assert.match(lastText(msgs), /起：107.5 kg → 最近：110 kg（\+2.5）/);
+  assert.doesNotMatch(lastText(msgs), /體脂/, '體脂只有 1 天，不畫第二張圖');
+  assert.equal(msgs.filter((m) => m.type === 'image').length, 1);
+  const w = app.charts.rendered.at(-1);
+  assert.deepEqual(w.table.cols, ['日期', '體重', '目標體重']);
+  assert.equal(w.table.rows.length, 6);
+
+  msgs = send('熱量圖 14');
+  assert.equal(msgs[0].type, 'image');
+  assert.match(lastText(msgs), /平均 193 kcal/);
+
+  msgs = send('營養圖');
+  assert.equal(app.charts.rendered.at(-1).stacked, true);
+
+  msgs = send('生活圖');
+  assert.equal(msgs.filter((m) => m.type === 'image').length, 1, '只有喝水有 2 天以上的資料');
+  assert.match(lastText(msgs), /睡眠|😴 還沒有紀錄/);
+});
+
+test('未開通的使用者會收到自己的 ID；webhook key 錯誤會被忽略', () => {
+  const { app } = setup();
+  app.lineCalls.length = 0;
+  const ev = (uid) => JSON.stringify({ events: [{ type: 'message', replyToken: 'rt', source: { type: 'user', userId: uid }, message: { type: 'text', text: '今天' } }] });
+  app.run(`doPost(${JSON.stringify({ parameter: { key: 'secret' }, postData: { contents: ev('Ustranger') } })})`);
+  assert.match(app.lineCalls[0].body.messages[0].text, /Ustranger/);
+
+  app.lineCalls.length = 0;
+  app.run(`doPost(${JSON.stringify({ parameter: { key: 'wrong' }, postData: { contents: ev(UID) } })})`);
+  assert.equal(app.lineCalls.length, 0);
+});
+
+test('Notion ID 解析', () => {
+  const { app } = setup();
+  const n = (s) => app.run(`normalizeNotionId_(${JSON.stringify(s)})`);
+  assert.equal(n('https://www.notion.so/myws/abc-2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60?v=1111111111111111aaaaaaaaaaaaaaaa'), '2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60');
+  assert.equal(n('2c1a0f3e-5b7d-4c9a-8e6f-1b2c3d4e5f60'), '2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60');
+  assert.equal(n('https://www.notion.so/2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60'), '2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60');
+});

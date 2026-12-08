@@ -1,0 +1,10 @@
+# clasp：scriptId 與登入憑證
+.clasp.json
+.clasprc.json
+
+node_modules/
+.env
+*.log
+
+# 影片（示範影片放在 YouTube）
+*.mp4

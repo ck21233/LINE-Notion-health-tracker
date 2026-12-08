@@ -1,0 +1,438 @@
+/**
+ * 指令處理：記錄飲食、身體數據、今日小結、撤銷、目標、查詢食物庫。
+ */
+
+const HELP_TEXT = [
+  '📖 使用說明',
+  '',
+  '🍽 記錄飲食（從食物庫帶入營養）',
+  '早餐 鮪魚飯糰',
+  '午餐 雞胸肉 x2　（×2、2份、半份 也可以）',
+  '',
+  '🆕 食物庫沒有的（會自動存進食物庫）',
+  '點心 大腸包小腸 550/17/30/58',
+  '　↳ 熱量/蛋白質/脂肪/碳水，可再接 /鈉/纖維/糖',
+  '點心 大腸包小腸 熱量550 蛋白17 脂肪30 碳水58 鈉950',
+  '',
+  '📝 一次記多樣：一行一個，沒寫餐別的沿用上一行',
+  '早餐 茶葉蛋',
+  '高纖豆漿300ml',
+  '',
+  '⚖️ 身體數據',
+  '體重 107.1　體脂 30',
+  '水 500（累加）　睡 7.5　運動 30（累加）',
+  '',
+  '📋 今天／昨天：查看小結與目標進度',
+  '↩️ 撤銷：刪除上一筆紀錄',
+  '🎯 目標：查看目標　目標 熱量 1800 蛋白 120',
+  '🔍 查 雞胸：搜尋食物庫',
+  '➕ 新增食物 茶葉蛋 70/6/5/1：只存食物庫、不記錄',
+  '🗒 備註 今天聚餐',
+  '📈 圖表：體重圖、熱量圖、營養圖、生活圖（可加天數，例如 體重圖 90）',
+].join('\n');
+
+/** 處理一整則文字訊息，回傳要回覆的 LINE 訊息陣列 */
+function handleText_(ctx, text) {
+  const cmds = parseMessage(text);
+  if (!cmds.length) return [textMsg_(HELP_TEXT, defaultQuick_())];
+
+  const today = logicalDate_(0);
+  const texts = [];
+  const images = [];
+  const logged = [];
+  let quick = null;
+
+  cmds.forEach((cmd) => {
+    let r;
+    try {
+      r = runCommand_(ctx, cmd, today);
+    } catch (err) {
+      console.error(err && err.stack ? err.stack : err);
+      r = { text: '⚠️ ' + (err && err.message ? err.message : err) };
+    }
+    if (r.text) texts.push(r.text);
+    if (r.images) r.images.forEach((u) => images.push(u));
+    if (r.quick) quick = r.quick;
+    if (r.logged) logged.push(r.logged);
+  });
+
+  if (logged.length) {
+    try {
+      texts.push(progressText_(ctx, today, logged));
+    } catch (err) {
+      console.error(err);
+    }
+    if (!quick) quick = [qr_('↩️ 撤銷', '撤銷'), qr_('📋 今天', '今天'), qr_('📈 圖表', '圖表')];
+  }
+
+  const messages = images.slice(0, 4).map(imageMsg_);
+  messages.push(textMsg_(texts.join('\n\n') || 'OK', quick || defaultQuick_()));
+  return messages;
+}
+
+function runCommand_(ctx, cmd, today) {
+  switch (cmd.type) {
+    case 'help':
+      return { text: HELP_TEXT };
+    case 'whoami':
+      return { text: '你的 LINE User ID：\n' + ctx.userId };
+    case 'summary':
+      return { text: summaryText_(ctx, logicalDate_(cmd.offset)), quick: defaultQuick_() };
+    case 'undo':
+      return undo_(ctx);
+    case 'showGoals':
+      return { text: goalsText_(getGoals_(ctx.userId)) };
+    case 'setGoals':
+      return { text: '🎯 目標已更新\n\n' + goalsText_(setGoals_(ctx.userId, cmd.goals)) };
+    case 'search':
+      return searchFoods_(ctx, cmd.keyword);
+    case 'note':
+      return addNote_(ctx, cmd.text, today);
+    case 'addFood':
+      return addFood_(ctx, cmd.food);
+    case 'metrics':
+      return logMetrics_(ctx, cmd.items, today);
+    case 'meal':
+      return logMeal_(ctx, cmd.meal, cmd.food, today);
+    case 'askMeal':
+      return askMeal_(ctx, cmd);
+    case 'chartMenu':
+      return {
+        text: '要看哪一種圖表？\n預設最近 ' + CONFIG.CHART_DEFAULT_DAYS + ' 天，也可以打「體重圖 90」看 90 天。',
+        quick: [qr_('⚖️ 體重', '體重圖'), qr_('🔥 熱量', '熱量圖'), qr_('🥗 三大營養素', '營養圖'), qr_('💧 喝水睡眠運動', '生活圖'), qr_('⚖️ 體重 90 天', '體重圖 90')],
+      };
+    case 'chart':
+      return makeChart_(ctx, cmd.kind, cmd.days);
+    case 'error':
+      return { text: '🤔 ' + cmd.message };
+    default:
+      return { text: '🤔 看不懂「' + cmd.text + '」\n傳「說明」可以看所有指令。' };
+  }
+}
+
+// ---------- 飲食 ----------
+
+function nutrientLine_(n) {
+  const parts = [];
+  if (n.kcal != null) parts.push(n.kcal + ' kcal');
+  if (n.protein != null) parts.push('蛋白 ' + n.protein + 'g');
+  if (n.fat != null) parts.push('脂肪 ' + n.fat + 'g');
+  if (n.carbs != null) parts.push('碳水 ' + n.carbs + 'g');
+  return parts.join('｜');
+}
+
+function multSuffix_(mult) {
+  return mult !== 1 ? ' ×' + mult : '';
+}
+
+function notFoundText_(meal, name) {
+  return [
+    '🔍 食物庫找不到「' + name + '」',
+    '第一次吃的話，請補上營養數值（會自動存進食物庫）：',
+    '',
+    meal + ' ' + name + ' 550/17/30/58',
+    '（熱量/蛋白質/脂肪/碳水，可再接 /鈉/纖維/糖）',
+    '',
+    '或：' + meal + ' ' + name + ' 熱量550 蛋白17 脂肪30 碳水58',
+  ].join('\n');
+}
+
+function logMeal_(ctx, meal, food, date) {
+  const mult = food.multiplier;
+  let name = food.name;
+  let base;
+  let method;
+  let createdFoodId = null;
+  let extra = '';
+
+  if (food.nutrients) {
+    base = completeNutrients_(food.nutrients);
+    method = CONFIG.METHOD_MANUAL;
+    if (!findFoods_(ctx, name, 'exact').length) {
+      createdFoodId = createFood_(ctx, name, base);
+      extra = '📚 已存進食物庫，下次只要打「' + meal + ' ' + name + '」';
+    }
+  } else {
+    const foods = findFoods_(ctx, name, 'auto');
+    if (!foods.length) return { text: notFoundText_(meal, name) };
+    const exact = foods.find((f) => f.name === name);
+    if (!exact && foods.length > 1) {
+      const suffix = mult !== 1 ? ' x' + mult : '';
+      return {
+        text: '食物庫有 ' + foods.length + ' 個項目符合「' + name + '」，要記哪一個？',
+        quick: foods.slice(0, 13).map((f) => qr_(f.name, meal + ' ' + f.name + suffix)),
+      };
+    }
+    const f = exact || foods[0];
+    if (!Object.keys(f.nutrients).length) {
+      return { text: '「' + f.name + '」在食物庫裡沒有營養數值。\n請先到 Notion 補上，或直接輸入：\n' + meal + ' ' + f.name + ' 熱量/蛋白/脂肪/碳水' };
+    }
+    base = f.nutrients;
+    name = f.name;
+    method = CONFIG.METHOD_LIBRARY;
+  }
+
+  const n = scaleNutrients_(base, mult);
+  const mealName = name + multSuffix_(mult);
+  const meal_ = { name: mealName, meal: meal, date: date, nutrients: n, method: method };
+
+  let id;
+  try {
+    meal_.dailyId = getDailyId_(ctx, date, true);
+    id = createMeal_(ctx, meal_);
+  } catch (err) {
+    // 快取裡的每日頁面可能已被刪掉，重新找一次
+    forgetDailyId_(ctx, date);
+    meal_.dailyId = getDailyId_(ctx, date, true);
+    id = createMeal_(ctx, meal_);
+  }
+
+  pushUndo_(ctx.userId, { type: 'meal', label: meal + ' ' + mealName, pages: [id], food: createdFoodId });
+
+  const emoji = CONFIG.MEAL_EMOJI[meal] || '✅';
+  let text = '✅ ' + emoji + meal + '：' + mealName + '\n' + nutrientLine_(n);
+  if (extra) text += '\n' + extra;
+  return { text: text, logged: { id: id, nutrients: n } };
+}
+
+/** 記錄後附上今日累計 */
+function progressText_(ctx, date, logged) {
+  const meals = mealsInRange_(ctx, date, date);
+  const ids = {};
+  meals.forEach((m) => (ids[m.id.replace(/-/g, '')] = true));
+  logged.forEach((l) => {
+    if (!ids[l.id.replace(/-/g, '')]) meals.push({ nutrients: l.nutrients }); // Notion 查詢偶爾會慢一步
+  });
+  const t = sumNutrients_(meals);
+  const g = getGoals_(ctx.userId);
+  const lines = ['📊 今日累計'];
+  lines.push('🔥 ' + t.kcal + ' / ' + g.kcal + ' kcal（' + pct_(t.kcal, g.kcal) + '%）');
+  if (g.protein) lines.push('💪 蛋白質 ' + t.protein + ' / ' + g.protein + ' g');
+  const left = round1_(g.kcal - t.kcal);
+  lines.push(left >= 0 ? '👉 還可以吃 ' + left + ' kcal' : '⚠️ 已超過 ' + -left + ' kcal');
+  return lines.join('\n');
+}
+
+function suggestedMealOrder_() {
+  const h = Number(Utilities.formatDate(new Date(), CONFIG.TZ, 'H'));
+  let first;
+  if (h < CONFIG.DAY_START_HOUR) first = '宵夜';
+  else if (h < 10) first = '早餐';
+  else if (h < 14) first = '午餐';
+  else if (h < 17) first = '點心';
+  else if (h < 21) first = '晚餐';
+  else first = '宵夜';
+  return [first].concat(CONFIG.MEALS.filter((m) => m !== first));
+}
+
+/** 只打食物名稱時，先確認食物庫有，再跳出餐別按鈕 */
+function askMeal_(ctx, cmd) {
+  const food = cmd.food;
+  if (!food.nutrients && !findFoods_(ctx, food.name, 'auto').length) {
+    return { text: '🤔 看不懂「' + cmd.raw + '」，食物庫裡也找不到。\n\n要記錄飲食請加上餐別，例如：\n早餐 ' + food.name + ' 550/17/30/58\n\n傳「說明」可以看所有指令。' };
+  }
+  return {
+    text: '要把「' + food.name + multSuffix_(food.multiplier) + '」記在哪一餐？',
+    quick: suggestedMealOrder_().map((m) => qr_((CONFIG.MEAL_EMOJI[m] || '') + m, m + ' ' + cmd.raw)),
+  };
+}
+
+function addFood_(ctx, food) {
+  if (findFoods_(ctx, food.name, 'exact').length) {
+    return { text: '食物庫已經有「' + food.name + '」了。\n要修改數值請直接到 Notion 改。' };
+  }
+  const n = completeNutrients_(food.nutrients);
+  const id = createFood_(ctx, food.name, n);
+  pushUndo_(ctx.userId, { type: 'food', label: '新增食物 ' + food.name, food: id });
+  return { text: '📚 已存進食物庫：' + food.name + '\n' + nutrientLine_(n) };
+}
+
+function searchFoods_(ctx, keyword) {
+  const foods = findFoods_(ctx, keyword, 'contains');
+  if (!foods.length) return { text: '🔍 食物庫找不到包含「' + keyword + '」的項目' };
+  const lines = ['🔍 食物庫「' + keyword + '」（' + foods.length + ' 筆）'];
+  foods.slice(0, 15).forEach((f) => lines.push('• ' + f.name + '\n　' + (nutrientLine_(f.nutrients) || '（沒有營養數值）')));
+  if (foods.length > 15) lines.push('…還有 ' + (foods.length - 15) + ' 筆，請打更精確的關鍵字');
+  return { text: lines.join('\n'), quick: foods.slice(0, 13).map((f) => qr_(f.name, f.name)) };
+}
+
+// ---------- 身體數據與備註 ----------
+
+function logMetrics_(ctx, items, date) {
+  const dailyId = getDailyId_(ctx, date, true);
+  const schema = getSchema_(ctx, ctx.dailyDb);
+  const page = notionGetPage_(ctx, dailyId);
+  const goals = getGoals_(ctx.userId);
+  const props = {};
+  const changes = [];
+  const lines = [];
+  const labels = [];
+
+  items.forEach((it) => {
+    const metric = CONFIG.METRICS.find((m) => m.key === it.key);
+    const field = resolveProp_(schema, CONFIG.DAILY[it.key]);
+    if (!field || schema.types[field] !== 'number') {
+      lines.push('⚠️ 「每日健康紀錄」沒有「' + [].concat(CONFIG.DAILY[it.key])[0] + '」數字欄位');
+      return;
+    }
+    const prev = readPropValue_(page.properties[field]);
+    const cur = props[field] ? props[field].number : prev;
+    const next = it.mode === 'add' ? round1_((cur || 0) + it.value) : it.value;
+    props[field] = { number: next };
+    if (!changes.some((c) => c.field === field)) changes.push({ field: field, prev: prev == null ? null : prev });
+    labels.push(metric.label + ' ' + (it.mode === 'add' ? '+' : '') + it.value);
+    lines.push(metricLine_(ctx, metric, it, next, goals, date));
+  });
+
+  if (Object.keys(props).length) {
+    notionUpdatePage_(ctx, dailyId, props);
+    pushUndo_(ctx.userId, { type: 'props', db: 'daily', page: dailyId, changes: changes, label: labels.join('、') });
+  }
+  return { text: lines.join('\n'), quick: [qr_('↩️ 撤銷', '撤銷'), qr_('📋 今天', '今天'), qr_('⚖️ 體重圖', '體重圖')] };
+}
+
+function metricLine_(ctx, metric, it, next, goals, date) {
+  const head = metric.emoji + ' ' + metric.label + ' ';
+  if (metric.key === 'weight' || metric.key === 'bodyFat') {
+    let s = head + next + ' ' + metric.unit;
+    const last = lastDailyWith_(ctx, metric.key, date);
+    if (last && typeof last[metric.key] === 'number') {
+      const diff = round1_(next - last[metric.key]);
+      s += '（上次 ' + last[metric.key] + '，' + (diff > 0 ? '+' : '') + diff + '）';
+    }
+    if (metric.key === 'weight' && goals.weight) {
+      const togo = round1_(next - goals.weight);
+      s += togo > 0 ? '\n🎯 離目標 ' + goals.weight + ' kg 還有 ' + togo + ' kg' : '\n🎉 已達成目標體重 ' + goals.weight + ' kg！';
+    }
+    return s;
+  }
+  const goal = goals[metric.key];
+  if (it.mode === 'add') {
+    return head + '+' + it.value + ' ' + metric.unit + ' → 今天共 ' + next + (goal ? ' / ' + goal : '') + ' ' + metric.unit + (goal ? '（' + pct_(next, goal) + '%）' : '');
+  }
+  return head + next + ' ' + metric.unit + (goal ? '（目標 ' + goal + '）' : '');
+}
+
+function addNote_(ctx, text, date) {
+  const dailyId = getDailyId_(ctx, date, true);
+  const schema = getSchema_(ctx, ctx.dailyDb);
+  const field = resolveProp_(schema, CONFIG.DAILY.note);
+  if (!field) return { text: '⚠️ 「每日健康紀錄」沒有「' + CONFIG.DAILY.note + '」欄位' };
+  const page = notionGetPage_(ctx, dailyId);
+  const prev = readPropValue_(page.properties[field]) || '';
+  const next = prev ? prev + '；' + text : text;
+  const props = {};
+  props[field] = buildPropValue_(schema.types[field], next);
+  notionUpdatePage_(ctx, dailyId, props);
+  pushUndo_(ctx.userId, { type: 'props', db: 'daily', page: dailyId, changes: [{ field: field, prev: prev }], label: '備註' });
+  return { text: '🗒 已加入備註：' + text };
+}
+
+// ---------- 撤銷 ----------
+
+function undo_(ctx) {
+  const a = popUndo_(ctx.userId);
+  if (!a) return { text: '沒有可以撤銷的紀錄了' };
+  try {
+    if (a.type === 'meal') {
+      a.pages.forEach((id) => notionArchivePage_(ctx, id));
+      if (a.food) notionArchivePage_(ctx, a.food);
+      return { text: '↩️ 已撤銷：' + a.label + (a.food ? '\n（也從食物庫移除了）' : '') };
+    }
+    if (a.type === 'food') {
+      notionArchivePage_(ctx, a.food);
+      return { text: '↩️ 已撤銷：' + a.label };
+    }
+    if (a.type === 'props') {
+      const schema = getSchema_(ctx, ctx.dailyDb);
+      const props = {};
+      a.changes.forEach((c) => {
+        const v = buildPropValue_(schema.types[c.field], c.prev);
+        if (v !== undefined) props[c.field] = v;
+      });
+      notionUpdatePage_(ctx, a.page, props);
+      return { text: '↩️ 已撤銷：' + a.label };
+    }
+  } catch (err) {
+    return { text: '⚠️ 撤銷「' + a.label + '」失敗：' + err.message + '\n（可能已經在 Notion 裡刪掉了）' };
+  }
+  return { text: '沒有可以撤銷的紀錄了' };
+}
+
+// ---------- 小結與目標 ----------
+
+function pct_(v, goal) {
+  return goal ? Math.round((v / goal) * 100) : 0;
+}
+
+function bar_(v, goal) {
+  const filled = Math.max(0, Math.min(10, Math.round((v / goal) * 10)));
+  return '▓'.repeat(filled) + '░'.repeat(10 - filled) + ' ' + pct_(v, goal) + '%';
+}
+
+function summaryText_(ctx, date) {
+  const meals = mealsInRange_(ctx, date, date);
+  const t = sumNutrients_(meals);
+  const g = getGoals_(ctx.userId);
+  const dailyId = getDailyId_(ctx, date, false);
+  const d = dailyId ? toDaily_(notionGetPage_(ctx, dailyId)) : {};
+
+  const lines = ['📋 ' + prettyDate_(date) + ' 健康小結', ''];
+
+  const rows = [
+    ['🔥', '熱量', 'kcal', 'kcal'],
+    ['💪', '蛋白質', 'protein', 'g'],
+    ['🍚', '碳水', 'carbs', 'g'],
+    ['🥑', '脂肪', 'fat', 'g'],
+    ['🧂', '鈉', 'sodium', 'mg'],
+    ['🥦', '膳食纖維', 'fiber', 'g'],
+    ['🍬', '糖', 'sugar', 'g'],
+  ];
+  rows.forEach((r) => {
+    const v = t[r[2]] || 0;
+    if (g[r[2]]) {
+      lines.push(r[0] + ' ' + r[1] + ' ' + v + ' / ' + g[r[2]] + ' ' + r[3]);
+      lines.push('　' + bar_(v, g[r[2]]));
+    } else if (v) {
+      lines.push(r[0] + ' ' + r[1] + ' ' + v + ' ' + r[3]);
+    }
+  });
+
+  lines.push('');
+  if (!meals.length) {
+    lines.push('🍽 還沒有飲食紀錄');
+  } else {
+    const order = CONFIG.MEALS.slice();
+    meals.forEach((m) => {
+      if (m.meal && order.indexOf(m.meal) < 0) order.push(m.meal);
+    });
+    order.concat([null]).forEach((meal) => {
+      const list = meals.filter((m) => (m.meal || null) === meal);
+      if (!list.length) return;
+      const kcal = round1_(list.reduce((s, m) => s + (m.nutrients.kcal || 0), 0));
+      lines.push((CONFIG.MEAL_EMOJI[meal] || '🍽') + ' ' + (meal || '未分類') + '（' + kcal + ' kcal）：' + list.map((m) => m.name).join('、'));
+    });
+  }
+
+  lines.push('');
+  if (d.weight != null) lines.push('⚖️ 體重 ' + d.weight + ' kg' + (d.bodyFat != null ? '｜體脂 ' + d.bodyFat + '%' : ''));
+  lines.push('💧 飲水 ' + (d.water || 0) + ' / ' + g.water + ' ml（' + pct_(d.water || 0, g.water) + '%）');
+  if (d.sleep != null) lines.push('😴 睡眠 ' + d.sleep + ' 小時');
+  lines.push('🏃 運動 ' + (d.exercise || 0) + ' / ' + g.exercise + ' 分鐘');
+  if (d.note) lines.push('🗒 ' + d.note);
+
+  const left = round1_(g.kcal - t.kcal);
+  lines.push('');
+  lines.push(left >= 0 ? '👉 還可以吃 ' + left + ' kcal' : '⚠️ 已超過 ' + -left + ' kcal');
+  return lines.join('\n');
+}
+
+function goalsText_(g) {
+  const lines = ['🎯 每日目標'];
+  CONFIG.GOAL_KEYS.forEach((k) => {
+    if (g[k.key] != null) lines.push('• ' + k.label + '：' + g[k.key] + ' ' + k.unit);
+  });
+  lines.push('');
+  lines.push('修改範例：\n目標 熱量 1800 蛋白 120 水 2500 體重 90');
+  return lines.join('\n');
+}
