@@ -71,6 +71,10 @@ test('其他指令', () => {
   assert.equal(one('今天').type, 'summary');
   assert.equal(one('昨天').offset, -1);
   assert.equal(one('撤銷').type, 'undo');
+  assert.deepEqual(one('取消'), { type: 'undo', word: '取消' });
+  assert.equal(one('確定').type, 'confirm');
+  assert.equal(one('ＯＫ').type, 'confirm');
+  assert.equal(one('取消確認').type, 'cancelConfirm');
   assert.equal(one('說明').type, 'help');
   assert.equal(one('圖表').type, 'chartMenu');
   assert.deepEqual(one('體重圖'), { type: 'chart', kind: 'weight', days: 30 });
@@ -113,4 +117,140 @@ test('使用者實際範例：黏在一起的倍數、斜線中間有空白', ()
   assert.deepEqual(r[4].items, [{ key: 'weight', value: 200, mode: 'set' }, { key: 'water', value: 2000, mode: 'add' }]);
   assert.equal(one('早餐 茶葉蛋2份').food.multiplier, 2);
   assert.equal(one('早餐 Box2').food.name, 'Box2', '英文名稱不拆');
+});
+
+test('日期前綴（補登）', () => {
+  const c = one('昨天 晚餐 滷肉飯');
+  assert.equal(c.type, 'meal');
+  assert.equal(c.meal, '晚餐');
+  assert.deepEqual(c.dateRef, { offset: -1 });
+  assert.equal(c.dateText, '昨天');
+  assert.equal(one('昨天晚餐 滷肉飯').meal, '晚餐', '昨天後面可以不空格');
+  assert.deepEqual(one('前天 體重 65').dateRef, { offset: -2 });
+  assert.deepEqual(one('大前天 備註 聚餐').dateRef, { offset: -3 });
+  assert.deepEqual(one('12/9 水 =2000').dateRef, { year: null, month: 12, day: 9 });
+  assert.deepEqual(one('12-9 睡 7').dateRef, { year: null, month: 12, day: 9 });
+  assert.deepEqual(one('12.9 運動 30').dateRef, { year: null, month: 12, day: 9 });
+  assert.deepEqual(one('2026/12/9 體重 65').dateRef, { year: 2026, month: 12, day: 9 });
+  assert.equal(one('１２／９ 體重 65').dateRef.day, 9, '全形也可以');
+  assert.deepEqual(one('昨天 鮪魚飯糰').type, 'askMeal');
+  assert.equal(one('昨天 鮪魚飯糰').raw, '鮪魚飯糰');
+});
+
+test('日期前綴：只有日期是看小結；不適用的指令會提示', () => {
+  assert.equal(one('昨天').type, 'summary');
+  assert.equal(one('前天').offset, -2);
+  assert.equal(one('12/9').type, 'summary');
+  assert.deepEqual(one('12/9').dateRef, { year: null, month: 12, day: 9 });
+  assert.equal(one('昨天 目標 熱量 1800').type, 'error');
+  assert.equal(one('昨天 查 雞胸').type, 'error');
+});
+
+test('日期前綴：不影響營養數值與一般食物', () => {
+  assert.equal(one('550/17/30/58').dateRef, undefined, '月份不合理就不是日期');
+  assert.notEqual(one('550/17/30/58').type, 'summary');
+  assert.equal(one('13/5 體重 65').dateRef, undefined);
+  assert.equal(one('12/9體重 65').dateRef, undefined, '數字日期後面一定要空格');
+  assert.equal(one('點心 大腸包小腸 550/17/30/58').food.nutrients.kcal, 550);
+  assert.equal(one('今日小結').type, 'summary');
+});
+
+test('日期前綴：多行沿用', () => {
+  const r = parse('昨天 早餐 茶葉蛋\n高纖豆漿300ml 118/11/5/9\n晚餐 滷肉飯\n12/1 體重 65\n水 500');
+  assert.deepEqual(r.map((c) => c.type), ['meal', 'meal', 'meal', 'metrics', 'metrics']);
+  assert.deepEqual(r.slice(0, 3).map((c) => c.dateRef), [{ offset: -1 }, { offset: -1 }, { offset: -1 }]);
+  assert.equal(r[1].meal, '早餐');
+  assert.deepEqual(r[4].dateRef, { year: null, month: 12, day: 1 });
+
+  // 單獨一行日期、後面還有其他行：當作後面幾行的日期
+  const h = parse('12/9\n早餐 鮪魚飯糰\n水 500');
+  assert.deepEqual(h.map((c) => c.type), ['meal', 'metrics']);
+  assert.ok(h.every((c) => c.dateRef.day === 9));
+  // 日期不會沿用到非記錄類指令
+  assert.equal(parse('昨天 水 500\n今日小結')[1].dateRef, undefined);
+});
+
+test('修改與刪除的文字指令', () => {
+  assert.deepEqual(one('修改'), { type: 'editList' });
+  assert.deepEqual(one('修改 昨天'), { type: 'editList', dateRef: { offset: -1 } });
+  assert.deepEqual(one('修改 12/9').dateRef, { year: null, month: 12, day: 9 });
+  assert.equal(one('修改 什麼').type, 'error');
+  assert.deepEqual(one('改 2'), { type: 'mealMenu', n: 2 });
+  assert.deepEqual(one('修改 2'), { type: 'mealMenu', n: 2 });
+  assert.deepEqual(one('改 2 x1.5'), { type: 'mealSet', n: 2, mult: 1.5 });
+  assert.deepEqual(one('改2 ×2'), { type: 'mealSet', n: 2, mult: 2 });
+  assert.deepEqual(one('改 2 3份'), { type: 'mealSet', n: 2, mult: 3 });
+  assert.deepEqual(one('改 2 半份'), { type: 'mealSet', n: 2, mult: 0.5 });
+  assert.deepEqual(one('改 2 晚餐'), { type: 'mealSet', n: 2, meal: '晚餐' });
+  assert.deepEqual(one('改 2 中餐'), { type: 'mealSet', n: 2, meal: '午餐' });
+  assert.deepEqual(one('改 2 昨天'), { type: 'mealSet', n: 2, toDateRef: { offset: -1 } });
+  assert.deepEqual(one('改 2 12/9').toDateRef, { year: null, month: 12, day: 9 });
+  assert.equal(one('改 2 隨便').type, 'error');
+  assert.deepEqual(one('刪除 3'), { type: 'mealDelete', n: 3 });
+  assert.equal(one('刪除上一筆').type, 'undo', '原本的撤銷別名不受影響');
+  assert.deepEqual(one('清除 體重'), { type: 'clearMetric', key: 'weight' });
+  assert.deepEqual(one('清除 水'), { type: 'clearMetric', key: 'water' });
+  assert.deepEqual(one('清除 備註'), { type: 'clearMetric', key: 'note' });
+  assert.deepEqual(one('昨天 清除 睡眠'), { type: 'clearMetric', key: 'sleep', dateRef: { offset: -1 }, dateText: '昨天' });
+  assert.equal(one('清除 什麼').type, 'error');
+  assert.deepEqual(one('列表 文字'), { type: 'listMode', mode: 'text' });
+  assert.deepEqual(one('列表卡片模式'), { type: 'listMode', mode: 'card' });
+});
+
+test('邀請指令', () => {
+  assert.deepEqual(one('邀請'), { type: 'invite', name: '', sharedFood: false, text: '邀請' });
+  assert.deepEqual(one('邀請 媽媽'), { type: 'invite', name: '媽媽', sharedFood: false, text: '邀請 媽媽' });
+  assert.deepEqual(one('邀請 媽媽 共用食物庫'), { type: 'invite', name: '媽媽', sharedFood: true, text: '邀請 媽媽 共用食物庫' });
+  assert.equal(one('邀請 共用食物庫').name, '');
+  assert.notEqual(one('邀請列表').type, 'invite');
+});
+
+test('暫停、恢復、刪除我的資料', () => {
+  assert.deepEqual(one('暫停'), { type: 'pause' });
+  assert.deepEqual(one('恢復'), { type: 'resume' });
+  assert.deepEqual(one('刪除我的資料'), { type: 'deleteMe' });
+  assert.deepEqual(one('確認刪除'), { type: 'confirmDelete' });
+  assert.equal(one('刪除 2').type, 'mealDelete');
+  assert.equal(one('刪除上一筆').type, 'undo');
+});
+
+test('匯出指令', () => {
+  assert.deepEqual(one('匯出'), { type: 'export' });
+  assert.deepEqual(one('匯出 飲食'), { type: 'export', item: 'meals' });
+  assert.deepEqual(one('匯出每日'), { type: 'export', item: 'daily' });
+  assert.deepEqual(one('匯出 食物庫'), { type: 'export', item: 'foods' });
+  assert.deepEqual(one('匯出 全部'), { type: 'export', item: 'all' });
+  assert.equal(one('匯出 照片').type, 'error');
+});
+
+test('管理員指令', () => {
+  assert.deepEqual(one('邀請列表'), { type: 'admin', act: 'invites', text: '邀請列表' });
+  assert.deepEqual(one('使用者列表'), { type: 'admin', act: 'users', text: '使用者列表' });
+  assert.deepEqual(one('取消邀請 k7qm4p'), { type: 'admin', act: 'cancelInvite', code: 'K7QM4P', text: '取消邀請 k7qm4p' });
+  assert.deepEqual(one('暫停 媽媽'), { type: 'admin', act: 'pause', name: '媽媽', text: '暫停 媽媽' });
+  assert.equal(one('恢復 媽媽').act, 'resume');
+  assert.equal(one('移除 媽媽').act, 'remove');
+  assert.deepEqual(one('設為管理員 阿明'), { type: 'admin', act: 'setAdmin', name: '阿明', text: '設為管理員 阿明' });
+  assert.equal(one('取消管理員 阿明').act, 'unsetAdmin');
+  assert.deepEqual(one('暫停'), { type: 'pause' }, '單獨的暫停是自己');
+  assert.deepEqual(one('恢復'), { type: 'resume' });
+});
+
+test('不存：只記錄、不存進食物庫', () => {
+  let c = one('晚餐 朋友煮的咖哩 650/25/30/70 不存');
+  assert.equal(c.type, 'meal');
+  assert.equal(c.food.name, '朋友煮的咖哩');
+  assert.equal(c.food.noSave, true);
+  assert.equal(one('晚餐 不存 朋友煮的咖哩 650/25/30/70').food.name, '朋友煮的咖哩');
+  assert.equal(one('晚餐 朋友煮的咖哩 不存食物庫 650/25/30/70').food.noSave, true);
+  assert.equal(one('晚餐 咖哩 650/25/30/70 不存庫').food.noSave, true);
+  c = one('午餐 便當 700/25/25/90 x2 不存');
+  assert.equal(c.food.multiplier, 2);
+  assert.equal(c.food.noSave, true);
+  assert.equal(one('點心 雞排 熱量550 蛋白30 不存').food.nutrients.kcal, 550);
+  c = one('點心 不存在的蛋糕 300/5/10/40');
+  assert.equal(c.food.name, '不存在的蛋糕');
+  assert.equal(c.food.noSave, undefined);
+  assert.equal(one('咖哩 650/25/30/70 不存').type, 'askMeal');
+  assert.match(one('新增食物 茶葉蛋 70/6/5/1 不存').message, /不能加「不存」/);
 });

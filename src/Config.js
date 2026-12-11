@@ -14,6 +14,9 @@ const CONFIG = {
   // 凌晨 4 點前算前一天
   DAY_START_HOUR: 4,
 
+  // 最多可以補登幾天前的紀錄（例如「昨天 晚餐 滷肉飯」「12/9 體重 65」）
+  BACKFILL_MAX_DAYS: 31,
+
   // 「每日健康紀錄」頁面標題格式，例如 261208
   DAILY_TITLE_FORMAT: 'yyMMdd',
 
@@ -39,6 +42,7 @@ const CONFIG = {
     relation: '每日記錄',
     method: '估算方式',
     note: '備註',
+    multiplier: '份量',
   },
 
   // 「估算方式」欄位要填的值
@@ -105,4 +109,30 @@ const CONFIG = {
   },
 
   UNDO_DEPTH: 20,
+
+  // 邀請碼開通
+  INVITE_HOURS: 24, //                                   邀請碼有效時間
+  INVITE_LENGTH: 6,
+  INVITE_CHARS: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', //    去掉容易看錯的 0、O、1、I、L
+  INVITE_MAX_TRIES: 5, //                                1 小時內打錯幾次就暫停 1 小時
+
+  // 數值檢查：超出 min／max 直接拒絕（多半是打錯）；超過 warn 或變化太大先問「確定嗎？」
+  LIMITS: {
+    weight: { min: 20, max: 300, jump: 5, jumpDays: 7 }, // kg；和 7 天內的上一次相差超過 5 kg 要確認
+    bodyFat: { min: 3, max: 70, jump: 5 }, //               %；和上一次相差超過 5 個百分點要確認
+    water: { max: 5000, warn: 2000, dayMax: 10000 }, //    ml；單次、當天總量
+    sleep: { max: 24, warnBelow: 2, warnAbove: 14 }, //    小時
+    exercise: { max: 600, warn: 240, dayMax: 1440 }, //    分鐘；單次、當天總量
+    mealKcal: { max: 5000, warn: 2000 }, //                單筆飲食（乘上份量後）的熱量
+    multiplier: { min: 0.1, max: 20, warn: 5 }, //         份量倍數
+    goalKcal: { min: 800, max: 6000 }, //                  目標熱量
+  },
+
+  // 「確定／取消」待確認動作的有效時間（分鐘）
+  CONFIRM_MINUTES: 10,
+
+  // 「修改」列表的編號可以用多久（分鐘），例如「刪除 2」指的是最近一次列表的第 2 筆
+  EDIT_LIST_MINUTES: 30,
+  // 修改列表的預設呈現方式：'card'（卡片）或 'text'（文字），每個人可以用「列表 文字」改
+  EDIT_LIST_MODE: 'card',
 };

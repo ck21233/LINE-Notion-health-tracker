@@ -36,6 +36,21 @@ function lineLoading_(userId, seconds) {
   }
 }
 
+/** 使用者的 LINE 顯示名稱；拿不到回傳空字串 */
+function lineDisplayName_(userId) {
+  try {
+    const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/profile/' + encodeURIComponent(userId), {
+      headers: { Authorization: 'Bearer ' + lineToken_() },
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) return '';
+    return String(JSON.parse(res.getContentText()).displayName || '').slice(0, 20);
+  } catch (e) {
+    console.warn(e);
+    return '';
+  }
+}
+
 function textMsg_(text, quickItems) {
   const msg = { type: 'text', text: String(text).slice(0, 4900) };
   if (quickItems && quickItems.length) msg.quickReply = { items: quickItems.slice(0, 13) };
@@ -49,6 +64,25 @@ function imageMsg_(url) {
 /** Quick Reply：按下去等於使用者傳出這段文字 */
 function qr_(label, text) {
   return { type: 'action', action: { type: 'message', label: String(label).slice(0, 20), text: String(text || label).slice(0, 300) } };
+}
+
+/** Quick Reply（postback）：按下去不會變成使用者的文字指令，聊天室只顯示 displayText */
+function qrPost_(label, data, displayText) {
+  return {
+    type: 'action',
+    action: { type: 'postback', label: String(label).slice(0, 20), data: postbackData_(data), displayText: String(displayText || label).slice(0, 300) },
+  };
+}
+
+/** postback 的資料：指令物件轉成 JSON（LINE 限制 300 字元） */
+function postbackData_(cmd) {
+  const s = JSON.stringify(cmd);
+  if (s.length > 300) throw new Error('postback 資料太長：' + s);
+  return s;
+}
+
+function flexMsg_(altText, contents) {
+  return { type: 'flex', altText: String(altText).slice(0, 400), contents: contents };
 }
 
 function defaultQuick_() {

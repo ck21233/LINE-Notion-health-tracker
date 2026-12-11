@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
@@ -66,7 +67,7 @@ export function makeFakeNotion() {
   function createPage(dbId, props) {
     const db = dbs[bare(dbId)];
     if (!db) throw { code: 404, message: 'Could not find database' };
-    const page = { id: newId(), dbId: bare(dbId), archived: false, properties: {} };
+    const page = { id: newId(), dbId: bare(dbId), parent: { type: 'database_id', database_id: db.id }, archived: false, properties: {} };
     Object.entries(db.properties).forEach(([name, def]) => {
       page.properties[name] = { type: def.type, [def.type]: def.type === 'title' || def.type === 'rich_text' || def.type === 'relation' ? [] : null };
     });
@@ -109,16 +110,65 @@ export function makeFakeNotion() {
     throw new Error('fake notion: 不支援的 filter ' + JSON.stringify(f));
   }
 
+  // 一般頁面（不在資料庫裡，例如「媽媽 的健康紀錄」）
+  function addPage(title, parentPageId) {
+    const page = { id: newId(), dbId: null, parent: parentPageId ? { type: 'page_id', page_id: parentPageId } : { type: 'workspace' }, archived: false, title, properties: {} };
+    pages[bare(page.id)] = page;
+    return page;
+  }
+
+  function createDb(body) {
+    const id = newId();
+    const title = body.title.map((t) => t.text.content).join('');
+    const properties = {};
+    Object.entries(body.properties).forEach(([name, def]) => {
+      const type = Object.keys(def)[0];
+      properties[name] = { type, [type]: def[type] };
+      if (type === 'relation' && def.relation.type === 'dual_property') {
+        dbs[bare(def.relation.database_id)].properties['Related to ' + title + ' (' + name + ')'] = { type: 'relation' };
+      }
+    });
+    const db = { id, title, parentPage: bare(body.parent.page_id), archived: false, properties };
+    dbs[bare(id)] = db;
+    return db;
+  }
+
+  const failures = []; // 測試用：[{ method, re }] 符合的請求會失敗一次
   const calls = [];
   function handle(method, p, body) {
     calls.push({ method, path: p, body });
+    const fi = failures.findIndex((f) => f.method === method && f.re.test(p));
+    if (fi >= 0) {
+      failures.splice(fi, 1);
+      throw { code: 400, message: 'validation_error (fake)' };
+    }
     let m;
-    if (method === 'get' && (m = p.match(/^\/databases\/(\w+)$/))) {
+    if (method === 'post' && p === '/databases') {
+      if (!pages[bare(body.parent.page_id)]) throw { code: 404, message: 'Could not find page' };
+      return createDb(body);
+    }
+    if (method === 'get' && (m = p.match(/^\/databases\/([\w-]+)$/))) {
       const db = dbs[bare(m[1])];
       if (!db) throw { code: 404, message: 'Could not find database' };
       return db;
     }
-    if (method === 'post' && (m = p.match(/^\/databases\/(\w+)\/query$/))) {
+    if (method === 'patch' && (m = p.match(/^\/databases\/([\w-]+)$/))) {
+      const db = dbs[bare(m[1])];
+      if (!db) throw { code: 404, message: 'Could not find database' };
+      Object.entries(body.properties || {}).forEach(([name, def]) => {
+        if (def && def.name) {
+          db.properties[def.name] = db.properties[name];
+          delete db.properties[name];
+        } else if (def === null) {
+          delete db.properties[name];
+        } else {
+          const type = Object.keys(def)[0];
+          db.properties[name] = { type, [type]: def[type] };
+        }
+      });
+      return db;
+    }
+    if (method === 'post' && (m = p.match(/^\/databases\/([\w-]+)\/query$/))) {
       let list = Object.values(pages).filter((pg) => pg.dbId === bare(m[1]) && !pg.archived);
       if (body.filter) list = list.filter((pg) => match(pg, body.filter));
       if (body.sorts) {
@@ -127,12 +177,26 @@ export function makeFakeNotion() {
       }
       return { results: list.slice(0, body.page_size || 100), has_more: false };
     }
+    if (method === 'delete' && (m = p.match(/^\/blocks\/([\w-]+)$/))) {
+      const target = dbs[bare(m[1])] || pages[bare(m[1])];
+      if (!target) throw { code: 404, message: 'Could not find block' };
+      target.archived = true;
+      return target;
+    }
+    if (method === 'post' && p === '/pages' && body.parent.page_id) {
+      if (!pages[bare(body.parent.page_id)]) throw { code: 404, message: 'Could not find page' };
+      return addPage(body.properties.title.title.map((t) => t.text.content).join(''), body.parent.page_id);
+    }
     if (method === 'post' && p === '/pages') return createPage(body.parent.database_id, body.properties);
     if ((m = p.match(/^\/pages\/([\w-]+)$/))) {
       const page = pages[bare(m[1])];
       if (!page || (page.archived && method === 'patch' && body.properties)) throw { code: 404, message: 'Could not find page' };
       if (method === 'get') return page;
-      if (body.archived !== undefined) page.archived = body.archived;
+      if (body.archived !== undefined) {
+        page.archived = body.archived;
+        // 封存一般頁面時，裡面的資料庫一起封存
+        Object.values(dbs).filter((d) => d.parentPage === bare(page.id)).forEach((d) => (d.archived = body.archived));
+      }
       if (body.properties) {
         const db = dbs[page.dbId];
         Object.entries(body.properties).forEach(([name, v]) => (page.properties[name] = store(db.properties[name].type, v)));
@@ -142,7 +206,7 @@ export function makeFakeNotion() {
     throw new Error('fake notion: 不支援 ' + method + ' ' + p);
   }
 
-  return { addDb, handle, pages, calls, val, createPage };
+  return { addDb, addPage, handle, pages, dbs, calls, failures, val, createPage };
 }
 
 // ---------------- 假的 Apps Script 全域物件 ----------------
@@ -173,6 +237,7 @@ export function loadApp({ notion, now }) {
         getProperty: (k) => (k in props ? props[k] : null),
         setProperty: (k, v) => (props[k] = String(v)),
         deleteProperty: (k) => delete props[k],
+        getKeys: () => Object.keys(props),
       }),
     },
     CacheService: {
@@ -187,7 +252,11 @@ export function loadApp({ notion, now }) {
     Utilities: {
       formatDate,
       sleep() {},
-      getUuid: () => 'abcdef12-0000-0000-0000-000000000000',
+      getUuid: () => crypto.randomUUID(),
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      Charset: { UTF_8: 'utf8' },
+      // Apps Script 回傳有號位元組陣列
+      computeDigest: (alg, s) => Array.from(crypto.createHash(alg).update(s, 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b)),
     },
     UrlFetchApp: {
       fetch(url, opt) {
@@ -202,12 +271,22 @@ export function loadApp({ notion, now }) {
         }
         if (url.startsWith('https://api.line.me')) {
           lineCalls.push({ url, body });
+          if (url.includes('/v2/bot/profile/')) return response(200, { displayName: '小明' });
           return response(200, {});
         }
         throw new Error('unexpected fetch ' + url);
       },
     },
-    ContentService: { createTextOutput: (t) => ({ text: t }) },
+    ContentService: {
+      MimeType: { CSV: 'text/csv' },
+      createTextOutput: (t) => {
+        const o = { text: t };
+        o.setMimeType = (m) => ((o.mime = m), o);
+        o.downloadAsFile = (n) => ((o.file = n), o);
+        return o;
+      },
+    },
+    ScriptApp: { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/FAKE/exec' }) },
     Charts: makeFakeCharts(),
     DriveApp: makeFakeDrive(),
   };
@@ -215,7 +294,7 @@ export function loadApp({ notion, now }) {
   fs.readdirSync(SRC).filter((f) => f.endsWith('.js')).sort().forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(SRC, f), 'utf8'), ctx, { filename: f });
   });
-  return { run: (expr) => vm.runInContext(expr, ctx), ctx, props, cache, lineCalls, clock, charts: g.Charts };
+  return { run: (expr) => vm.runInContext(expr, ctx), ctx, props, cache, lineCalls, clock, charts: g.Charts, drive: g.DriveApp };
 }
 
 function makeFakeCharts() {
@@ -234,7 +313,10 @@ function makeFakeCharts() {
       setOption(k, v) { spec.options[k] = v; return b; },
       setStacked() { spec.stacked = true; return b; },
       setPointStyle() { return b; },
-      build() { rendered.push(spec); return { getAs: () => ({ setName: () => ({}) }) }; },
+      build() {
+        rendered.push(spec);
+        return { getAs: () => { const blob = { setName(n) { blob.name = n; return blob; } }; return blob; } };
+      },
     };
     return b;
   };
@@ -268,17 +350,34 @@ function makeFakeCharts() {
 
 function makeFakeDrive() {
   let n = 0;
+  const files = [];
   const folder = {
     isTrashed: () => false,
     getUrl: () => 'https://drive.example/folder',
     getId: () => 'folder1',
-    getFiles: () => ({ hasNext: () => false }),
-    createFile: () => {
+    getFiles: () => {
+      const list = files.filter((f) => !f.trashed);
+      let i = 0;
+      return { hasNext: () => i < list.length, next: () => list[i++] };
+    },
+    createFile: (blob) => {
       n += 1;
-      return { getId: () => 'file' + n, setSharing() {} };
+      const f = {
+        name: blob && blob.name,
+        trashed: false,
+        created: Date.now(),
+        getId: () => 'file' + n,
+        getName: () => f.name,
+        getDateCreated: () => new Date(f.created),
+        setTrashed: (v) => (f.trashed = v),
+        setSharing() {},
+      };
+      files.push(f);
+      return f;
     },
   };
   return {
+    files,
     Access: { ANYONE_WITH_LINK: 'a' },
     Permission: { VIEW: 'v' },
     getFolderById: () => folder,

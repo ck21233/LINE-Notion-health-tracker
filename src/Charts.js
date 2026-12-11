@@ -32,12 +32,12 @@ function avg_(arr) {
 const NOT_ENOUGH_ = '📈 資料還不夠畫圖，至少要有 2 天的紀錄喔！';
 
 function weightCharts_(ctx, start, end, goals, range) {
-  const daily = dailyInRange_(ctx, start, end);
+  const daily = getStore_(ctx).daysInRange(start, end);
   const C = CONFIG.CHART_COLORS;
   const w = daily.filter((d) => typeof d.weight === 'number');
   if (w.length < 2) return { text: NOT_ENOUGH_ + '\n（' + range + '只有 ' + w.length + ' 天有體重）' };
 
-  const images = [renderChart_({
+  const images = [renderChart_(ctx, {
     file: 'weight',
     title: '體重 (kg)｜' + range,
     labels: w.map((d) => dayLabel_(d.date)),
@@ -56,7 +56,7 @@ function weightCharts_(ctx, start, end, goals, range) {
 
   const f = daily.filter((d) => typeof d.bodyFat === 'number');
   if (f.length >= 2) {
-    images.push(renderChart_({
+    images.push(renderChart_(ctx, {
       file: 'bodyfat',
       title: '體脂 (%)｜' + range,
       labels: f.map((d) => dayLabel_(d.date)),
@@ -71,7 +71,7 @@ function weightCharts_(ctx, start, end, goals, range) {
 
 /** 依日期加總飲食明細 */
 function mealTotalsByDate_(ctx, start, end) {
-  const meals = mealsInRange_(ctx, start, end);
+  const meals = getStore_(ctx).mealsInRange(start, end);
   const byDate = {};
   meals.forEach((m) => {
     (byDate[m.date] = byDate[m.date] || []).push(m);
@@ -86,7 +86,7 @@ function kcalChart_(ctx, start, end, goals, range) {
   const kcal = rows.map((r) => r.t.kcal);
   const over = kcal.filter((v) => v > goals.kcal).length;
   return {
-    images: [renderChart_({
+    images: [renderChart_(ctx, {
       file: 'kcal',
       title: '每日熱量 (kcal)｜' + range,
       labels: rows.map((r) => dayLabel_(r.date)),
@@ -114,7 +114,7 @@ function macroChart_(ctx, start, end, range) {
   const fk = avg_(f) * 9;
   const total = pk + ck + fk || 1;
   return {
-    images: [renderChart_({
+    images: [renderChart_(ctx, {
       file: 'macros',
       type: 'column',
       stacked: true,
@@ -137,7 +137,7 @@ function macroChart_(ctx, start, end, range) {
 
 function lifeCharts_(ctx, start, end, goals, range) {
   const C = CONFIG.CHART_COLORS;
-  const daily = dailyInRange_(ctx, start, end);
+  const daily = getStore_(ctx).daysInRange(start, end);
   const defs = [
     { key: 'water', title: '飲水量 (ml)', color: C.primary, emoji: '💧', unit: 'ml' },
     { key: 'sleep', title: '睡眠 (小時)', color: C.second, emoji: '😴', unit: '小時' },
@@ -156,7 +156,7 @@ function lifeCharts_(ctx, start, end, goals, range) {
     const hit = goal ? values.filter((v) => v >= goal).length : 0;
     lines.push(def.emoji + ' 平均 ' + avg_(values) + ' ' + def.unit + (goal ? '｜達標 ' + hit + '/' + rows.length + ' 天' : ''));
     if (rows.length >= 2) {
-      images.push(renderChart_({
+      images.push(renderChart_(ctx, {
         file: def.key,
         type: 'column',
         title: def.title + '｜' + range,
@@ -175,7 +175,7 @@ function lifeCharts_(ctx, start, end, goals, range) {
  * spec: { file, title, labels[], series: [{ name, values[], color }], type: 'line'|'column', stacked, goal, goalName }
  * 柱狀圖的目標值寫在標題，折線圖的目標值畫成灰色虛線。
  */
-function renderChart_(spec) {
+function renderChart_(ctx, spec) {
   const C = CONFIG.CHART_COLORS;
   const isColumn = spec.type === 'column';
   const series = spec.series.slice();
@@ -231,7 +231,8 @@ function renderChart_(spec) {
   }
 
   const blob = builder.build().getAs('image/png');
-  const name = spec.file + '_' + Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyyMMdd_HHmmss') + '_' + Utilities.getUuid().slice(0, 8);
+  // 檔名開頭帶使用者代號（User ID 的雜湊，不放原始 ID），刪除資料時才找得到
+  const name = chartOwnerTag_(ctx.userId) + '_' + spec.file + '_' + Utilities.formatDate(new Date(), CONFIG.TZ, 'yyyyMMdd_HHmmss') + '_' + Utilities.getUuid().slice(0, 8);
   return saveChartImage_(blob, name);
 }
 
@@ -257,6 +258,26 @@ function saveChartImage_(blob, name) {
   const file = chartFolder_().createFile(blob.setName(name + '.png'));
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   return CONFIG.DRIVE_IMAGE_URL.replace('{id}', file.getId());
+}
+
+/** 圖表檔名用的使用者代號：u + SHA-256(User ID) 前 12 碼 */
+function chartOwnerTag_(userId) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(userId), Utilities.Charset.UTF_8);
+  return 'u' + bytes.slice(0, 6).map((b) => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
+}
+
+/** 刪掉某位使用者的所有圖表（丟到 Drive 垃圾桶） */
+function deleteUserCharts_(userId) {
+  try {
+    const prefix = chartOwnerTag_(userId) + '_';
+    const files = chartFolder_().getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      if (f.getName().indexOf(prefix) === 0) f.setTrashed(true);
+    }
+  } catch (e) {
+    console.warn('刪除圖表失敗：' + e);
+  }
 }
 
 /** 刪掉超過 CHART_KEEP_DAYS 天的舊圖（丟到 Drive 垃圾桶） */

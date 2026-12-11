@@ -2,8 +2,8 @@
  * 設定與測試工具：在 Apps Script 編輯器上方選擇函式後按「執行」，結果看「執行紀錄」。
  *
  *   setupCheck             檢查 token、資料庫、欄位名稱是否都對得上
- *   setupAddMissingColumns 在「飲食明細」「食物庫」補上缺少的營養素欄位（例如飽和脂肪、添加糖）
- *   setupCreateDatabases   幫新使用者（朋友、家人）在 Notion 建好三個資料庫
+ *   setupAddMissingColumns 在「飲食明細」「食物庫」補上缺少的營養素欄位（例如飽和脂肪、添加糖）和「份量」欄位
+ *   setupCreateDatabases   在 Notion 建好三個資料庫；自己部署時會順便把 ADMIN_USER_IDS 的人登記成管理員
  *   testMessage            模擬傳一則 LINE 訊息，不必真的用手機測
  */
 
@@ -12,7 +12,7 @@ const TEST_TEXT = '今天';
 
 function testMessage() {
   const uid = Object.keys(getUsers_())[0];
-  if (!uid) throw new Error('指令碼屬性 USERS 還沒有任何使用者');
+  if (!uid) throw new Error('還沒有任何使用者（指令碼屬性 user:<LINE User ID>，或舊格式的 USERS）');
   const out = handleText_(getUserCtx_(uid), TEST_TEXT);
   console.log(JSON.stringify(out, null, 2));
 }
@@ -20,9 +20,11 @@ function testMessage() {
 function setupCheck() {
   const props = getProps_();
   const out = ['=== 指令碼屬性 ==='];
-  ['LINE_CHANNEL_ACCESS_TOKEN', 'NOTION_TOKEN', 'WEBHOOK_KEY', 'USERS'].forEach((k) => {
+  ['LINE_CHANNEL_ACCESS_TOKEN', 'NOTION_TOKEN', 'WEBHOOK_KEY'].forEach((k) => {
     out.push((props.getProperty(k) ? '✅ ' : '❌ ') + k);
   });
+  const fixed = fixedAdminIds_();
+  if (fixed.length) out.push('ℹ️ ADMIN_USER_IDS：' + fixed.length + ' 位固定管理員');
 
   out.push('', '=== LINE ===');
   try {
@@ -37,10 +39,15 @@ function setupCheck() {
     out.push('❌ ' + e.message);
   }
 
-  const users = getUsers_();
-  if (!Object.keys(users).length) out.push('', '❌ USERS 是空的，請參考 docs/SETUP.md 填寫');
+  const users = getUsers_(); // 舊格式 USERS 會在這裡自動轉成一人一筆
+  if (!Object.keys(users).length) out.push('', '❌ 還沒有任何使用者，請參考 docs/SETUP.md 填寫');
+  const admins = Object.keys(users).filter((uid) => isAdmin_(uid, users[uid]));
+  if (Object.keys(users).length && !admins.length) out.push('', '⚠️ 沒有任何管理員：把自己的 User ID 填進指令碼屬性 ADMIN_USER_IDS');
   Object.keys(users).forEach((uid) => {
-    out.push('', '=== 使用者「' + (users[uid].name || '') + '」' + uid + ' ===');
+    const u = users[uid];
+    out.push('', '=== 使用者「' + (u.name || '') + '」' + uid + ' ===');
+    out.push((isAdmin_(uid, u) ? '👑 管理員' : '👤 一般使用者') + '　' + (u.status === 'paused' ? '⏸ 暫停中' : '✅ 使用中') +
+      (u.lastActiveAt ? '　最後使用：' + u.lastActiveAt : ''));
     let ctx;
     try {
       ctx = getUserCtx_(uid);
@@ -84,7 +91,7 @@ function checkDb_(ctx, dbId, label, fields, out) {
   });
 }
 
-/** 在「飲食明細」「食物庫」補上 Config 裡有、但 Notion 還沒有的營養素數字欄位 */
+/** 在「飲食明細」「食物庫」補上 Config 裡有、但 Notion 還沒有的營養素數字欄位，以及飲食明細的「份量」 */
 function setupAddMissingColumns() {
   const users = getUsers_();
   Object.keys(users).forEach((uid) => {
@@ -96,6 +103,8 @@ function setupAddMissingColumns() {
       CONFIG.NUTRIENTS.forEach((n) => {
         if (!resolveProp_(schema, n[x[1]])) add[[].concat(n[x[1]])[0]] = { number: { format: 'number' } };
       });
+      // 飲食明細的「份量」：修改份量時用來重算營養值
+      if (x[1] === 'meal' && !resolveProp_(schema, CONFIG.MEAL.multiplier)) add[CONFIG.MEAL.multiplier] = { number: { format: 'number' } };
       if (Object.keys(add).length) {
         notionFetch_(ctx.token, 'patch', '/databases/' + x[0], { properties: add });
         console.log('「' + (users[uid].name || uid) + '」' + x[2] + ' 新增欄位：' + Object.keys(add).join('、'));
@@ -111,16 +120,53 @@ function setupAddMissingColumns() {
 /**
  * 幫新使用者建立三個資料庫（含關聯與加總）。
  * 步驟：
+ * 自己部署時：先在 ADMIN_USER_IDS 填自己的 User ID，執行後會直接把你登記成管理員。
+ * 幫別人手動建立時（一般請改用邀請碼，見 docs/SHARING.md）：
  *   1. 請對方在自己的 Notion 建一個空白頁面，並在「⋯ → 連線」加入 integration
- *      （如果是對方自己的 Notion，請他建立自己的 integration，把 token 給你放進 USERS 的 notionToken）
+ *      （如果是對方自己的 Notion，請他建立自己的 integration，把 token 給你放進設定的 notionToken）
  *   2. 把該頁面網址填進指令碼屬性 SETUP_PARENT_PAGE（若用對方的 token，再填 SETUP_NOTION_TOKEN）
- *   3. 執行這個函式，執行紀錄會印出要貼進 USERS 的內容
+ *   3. 執行這個函式，執行紀錄會印出要新增的指令碼屬性 user:<ID>
  */
 function setupCreateDatabases() {
   const props = getProps_();
   const parent = normalizeNotionId_(props.getProperty('SETUP_PARENT_PAGE'));
   if (!parent) throw new Error('請先在指令碼屬性填 SETUP_PARENT_PAGE（Notion 頁面網址）');
   const token = props.getProperty('SETUP_NOTION_TOKEN') || props.getProperty('NOTION_TOKEN');
+  const dbs = createHealthDatabases_(token, parent);
+
+  // 自己部署：ADMIN_USER_IDS 填了、而且這個人還沒登記，就直接把他登記成管理員，不用手動貼設定
+  const adminId = fixedAdminIds_()[0];
+  if (!props.getProperty('SETUP_NOTION_TOKEN') && adminId && !getUser_(adminId)) {
+    saveUser_(adminId, {
+      name: props.getProperty('DATA_OWNER_NAME') || '我',
+      role: 'admin',
+      status: 'active',
+      daily: dbs.daily,
+      meal: dbs.meal,
+      food: dbs.food,
+      createdAt: new Date().toISOString(),
+    });
+    console.log('✅ 三個資料庫都建好了，也已經把 ' + adminId + ' 登記成管理員！\n' +
+      '完成後可以刪掉 SETUP_PARENT_PAGE。接著照 SETUP.md 第 6 步部署。');
+    return;
+  }
+
+  const entry = { name: '（名字）', role: 'member', status: 'active', daily: dbs.daily, meal: dbs.meal, food: dbs.food };
+  if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';
+  console.log('✅ 三個資料庫都建好了！新增一個指令碼屬性：\n' +
+    '  屬性：user:換成對方的LINE_User_ID\n' +
+    '  值：' + JSON.stringify(entry) +
+    '\n\n（name 換成名字）完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
+}
+
+/**
+ * 在 Notion 頁面 parentPageId 底下建立三個資料庫（含關聯與加總），回傳 { daily, meal, food } 的 ID。
+ * opts.foodDb：共用既有的食物庫，不另外建立。
+ * setupCreateDatabases 和邀請碼開通都用這個。
+ */
+function createHealthDatabases_(token, parentPageId, opts) {
+  opts = opts || {};
+  const parent = parentPageId;
   const create = (title, properties) => notionFetch_(token, 'post', '/databases', {
     parent: { type: 'page_id', page_id: parent },
     title: [{ type: 'text', text: { content: title } }],
@@ -130,12 +176,15 @@ function setupCreateDatabases() {
   const first = (x) => [].concat(x)[0];
   const num = { number: { format: 'number' } };
 
-  const foodProps = { 食物名稱: { title: {} }, 分類: { select: { options: [] } } };
-  CONFIG.NUTRIENTS.forEach((n) => (foodProps[first(n.food)] = num));
-  foodProps['品牌'] = { rich_text: {} };
-  foodProps['重量(g)'] = num;
-  foodProps['資料來源'] = { url: {} };
-  const food = create('食物庫', foodProps);
+  let foodId = opts.foodDb || null;
+  if (!foodId) {
+    const foodProps = { 食物名稱: { title: {} }, 分類: { select: { options: [] } } };
+    CONFIG.NUTRIENTS.forEach((n) => (foodProps[first(n.food)] = num));
+    foodProps['品牌'] = { rich_text: {} };
+    foodProps['重量(g)'] = num;
+    foodProps['資料來源'] = { url: {} };
+    foodId = create('食物庫', foodProps).id;
+  }
 
   const dailyProps = { Title: { title: {} } };
   dailyProps[first(CONFIG.DAILY.date)] = { date: {} };
@@ -147,6 +196,7 @@ function setupCreateDatabases() {
   mealProps[CONFIG.MEAL.date] = { date: {} };
   mealProps[CONFIG.MEAL.meal] = { select: { options: CONFIG.MEALS.map((m) => ({ name: m })) } };
   CONFIG.NUTRIENTS.forEach((n) => (mealProps[first(n.meal)] = num));
+  mealProps[CONFIG.MEAL.multiplier] = num;
   mealProps[CONFIG.MEAL.method] = { select: { options: [{ name: CONFIG.METHOD_LIBRARY }, { name: CONFIG.METHOD_MANUAL }] } };
   mealProps[CONFIG.MEAL.relation] = { relation: { database_id: daily.id, type: 'dual_property', dual_property: {} } };
   mealProps['食物照片'] = { url: {} };
@@ -168,9 +218,5 @@ function setupCreateDatabases() {
   });
   notionFetch_(token, 'patch', '/databases/' + daily.id, { properties: rollups });
 
-  const entry = { name: '（名字）', daily: daily.id, meal: meal.id, food: food.id };
-  if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';
-  console.log('✅ 三個資料庫都建好了！把下面這段加進指令碼屬性 USERS（key 換成使用者的 LINE User ID，name 填名字）：\n\n' +
-    JSON.stringify({ 'U換成LINE_User_ID': entry }, null, 2) +
-    '\n\n完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
+  return { daily: daily.id, meal: meal.id, food: foodId };
 }

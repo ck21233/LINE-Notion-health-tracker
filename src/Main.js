@@ -4,7 +4,7 @@
  * 注意：Apps Script 讀不到 HTTP header，所以無法驗證 LINE 的 X-Line-Signature。
  * 這裡用兩層保護取代：
  *   1. Webhook 網址加上 ?key=秘密字串（指令碼屬性 WEBHOOK_KEY），不對就忽略
- *   2. 只有寫在 USERS 裡的 LINE 使用者能讀寫 Notion
+ *   2. 只有已開通（指令碼屬性 user:<ID>）的 LINE 使用者能讀寫 Notion
  */
 
 function doPost(e) {
@@ -22,7 +22,10 @@ function doPost(e) {
   return ContentService.createTextOutput('OK');
 }
 
-function doGet() {
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  // 匯出的下載連結：?export=<代碼>&file=meals（Export.js）
+  if (p.export) return exportDownload_(p.export, p.file);
   return ContentService.createTextOutput('LINE 健康紀錄 Bot 運作中');
 }
 
@@ -39,17 +42,19 @@ function handleEvent_(ev) {
   try {
     const ctx = getUserCtx_(userId);
     if (!ctx) {
-      if (ev.type === 'follow' || ev.type === 'message') {
-        lineReply_(ev.replyToken, [textMsg_(
-          '👋 你好！這個健康紀錄 Bot 還沒幫你開通。\n\n' +
-          '請把下面這串 ID 傳給管理員：\n' + userId
-        )]);
-      }
+      // 還沒開通：輸入邀請碼、同意並開通（Invite.js）
+      lineReply_(ev.replyToken, handleStranger_(ev));
       return;
     }
 
+    touchUser_(userId, ctx.user);
+
     if (ev.type === 'follow') {
       lineReply_(ev.replyToken, [textMsg_('👋 歡迎' + (ctx.name ? '，' + ctx.name : '') + '！\n\n' + HELP_TEXT, defaultQuick_())]);
+      return;
+    }
+    if (ev.type === 'postback') {
+      lineReply_(ev.replyToken, handlePostback_(ctx, ev.postback && ev.postback.data));
       return;
     }
     if (ev.type === 'message' && ev.message.type === 'text') {
