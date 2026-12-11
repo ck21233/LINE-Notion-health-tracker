@@ -139,6 +139,9 @@ function parseCommand_(t) {
   if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo', word: t };
   if (/^(我的id|id|whoami)$/i.test(t)) return { type: 'whoami' };
 
+  const admin = parseAdmin_(t);
+  if (admin) return admin;
+
   if (/^刪除我的(資料|帳號|紀錄)$/.test(t)) return { type: 'deleteMe' };
   if (t === '確認刪除') return { type: 'confirmDelete' };
   if (t === '暫停') return { type: 'pause' };
@@ -251,6 +254,24 @@ function parseEdit_(t) {
   }
   m = t.match(/^列表\s*(文字|卡片)(?:模式)?$/);
   if (m) return { type: 'listMode', mode: m[1] === '文字' ? 'text' : 'card' };
+  return null;
+}
+
+/**
+ * 管理員指令（只有管理員能用，其他人會被當成看不懂）：
+ *   邀請列表、取消邀請 K7QM4P、使用者列表
+ *   暫停 媽媽、恢復 媽媽、移除 媽媽、設為管理員 阿明、取消管理員 阿明
+ * 單獨的「暫停」「恢復」是使用者自己暫停，不在這裡。
+ */
+const ADMIN_ACTS_ = { 暫停: 'pause', 恢復: 'resume', 移除: 'remove', 設為管理員: 'setAdmin', 取消管理員: 'unsetAdmin' };
+
+function parseAdmin_(t) {
+  if (t === '邀請列表') return { type: 'admin', act: 'invites', text: t };
+  if (/^使用者(列表|名單)?$/.test(t)) return { type: 'admin', act: 'users', text: t };
+  let m = t.match(/^取消邀請\s*([A-Za-z0-9]+)$/);
+  if (m) return { type: 'admin', act: 'cancelInvite', code: m[1].toUpperCase(), text: t };
+  m = t.match(/^(暫停|恢復|移除|設為管理員|取消管理員)\s*(.+)$/);
+  if (m) return { type: 'admin', act: ADMIN_ACTS_[m[1]], name: m[2].trim(), text: t };
   return null;
 }
 

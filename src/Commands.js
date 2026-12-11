@@ -137,7 +137,7 @@ function commandDate_(cmd, today) {
 function runCommand_(ctx, cmd, date) {
   switch (cmd.type) {
     case 'help':
-      return { text: HELP_TEXT };
+      return { text: HELP_TEXT + (ctx.role === 'admin' ? '\n\n' + ADMIN_HELP_TEXT_ : '') };
     case 'whoami':
       return { text: '你的 LINE User ID：\n' + ctx.userId };
     case 'pause':
@@ -150,6 +150,9 @@ function runCommand_(ctx, cmd, date) {
       return confirmDeleteCommand_(ctx);
     case 'export':
       return exportCommand_(ctx, cmd);
+    case 'admin':
+      if (ctx.role !== 'admin') return runCommand_(ctx, { type: 'unknown', text: cmd.text }, date);
+      return adminCommand_(ctx, cmd, date);
     case 'invite':
       // 管理員指令：其他人傳了就當作看不懂
       if (ctx.role !== 'admin') return runCommand_(ctx, { type: 'unknown', text: cmd.text }, date);

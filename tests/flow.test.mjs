@@ -1129,3 +1129,112 @@ test('匯出：每個人只拿得到自己的資料；共用食物庫會提醒�
   assert.match(lastText(send('匯出 食物庫')), /你的食物庫是共用的/, '被共用的一方也會提醒');
   function lastText(msgs) { return msgs[msgs.length - 1].text; }
 });
+
+// ---------------- 管理員指令 ----------------
+
+function setupAdmin() {
+  const s = setupInvite();
+  s.postAs(UID2, { type: 'join', code: s.invite('邀請 媽媽') });
+  s.postAs(UID3, { type: 'join', code: s.invite('邀請 阿明') });
+  return s;
+}
+
+test('管理員指令：一般使用者看不懂；說明只有管理員看得到管理員指令', () => {
+  const { send, lastText, textAs, user } = setupAdmin();
+  assert.match(textAs(UID2, '使用者列表')[0].text, /看不懂「使用者列表」/);
+  assert.match(textAs(UID2, '暫停 阿明')[0].text, /看不懂「暫停 阿明」/);
+  assert.equal(user(UID3).status, 'active');
+  assert.doesNotMatch(textAs(UID2, '說明')[0].text, /管理員指令/);
+  assert.match(lastText(send('說明')), /👑 管理員指令[\s\S]*設為管理員 名字/);
+});
+
+test('使用者列表、邀請列表、取消邀請', () => {
+  const { send, lastText, app, textAs } = setupAdmin();
+  textAs(UID2, '暫停');
+  const t = lastText(send('使用者列表'));
+  assert.match(t, /👥 使用者（3 位）/);
+  assert.match(t, /1\. 測試 👑｜✅ 使用中｜12\/8 開通｜最後使用 12\/8/);
+  assert.match(t, /2\. 媽媽｜⏸ 暫停中｜12\/8 開通｜最後使用 12\/8/);
+  assert.match(t, /3\. 阿明｜✅ 使用中/);
+  assert.doesNotMatch(t, /鮪魚|kcal|體重/, '看不到健康紀錄');
+
+  assert.match(lastText(send('邀請列表')), /目前沒有有效的邀請碼/);
+  const code = send('邀請 小美 共用食物庫')[0].text.match(/邀請碼：(\w+)/)[1];
+  const msgs = send('邀請列表');
+  assert.match(lastText(msgs), new RegExp(code + '｜給「小美」｜共用食物庫｜到 12/9 12:00｜測試 發的'));
+  assert.equal(msgs[0].quickReply.items[0].action.text, '取消邀請 ' + code);
+  assert.match(lastText(send('取消邀請 ' + code.toLowerCase())), /已作廢邀請碼/);
+  assert.equal(app.props['invite:' + code], undefined);
+  assert.match(lastText(send('取消邀請 ' + code)), /找不到有效的邀請碼/);
+});
+
+test('代為暫停與恢復：被管理員暫停的人不能自己恢復', () => {
+  const { send, lastText, textAs, user } = setupAdmin();
+  assert.match(lastText(send('暫停 媽媽')), /已暫停「媽媽」/);
+  assert.equal(user(UID2).status, 'paused');
+  assert.equal(user(UID2).pausedBy, UID);
+  assert.match(textAs(UID2, '早餐 鮪魚飯糰')[0].text, /目前暫停中/);
+  assert.match(textAs(UID2, '恢復')[0].text, /管理員暫停的，請聯絡管理員/);
+  assert.match(textAs(UID2, '匯出')[0].text, /要匯出哪些資料/, '還是可以匯出');
+  assert.match(lastText(send('暫停 媽媽')), /已經是暫停狀態/);
+  assert.match(lastText(send('恢復 媽媽')), /已恢復「媽媽」/);
+  assert.equal(user(UID2).status, 'active');
+  assert.match(lastText(send('恢復 媽媽')), /沒有暫停/);
+  assert.match(lastText(send('暫停 測試')), /要暫停自己，直接傳「暫停」/);
+  assert.match(lastText(send('暫停 小美')), /找不到「小美」/);
+});
+
+test('移除：要確認、保留 Notion 資料；不能移除管理員', () => {
+  const { send, lastText, user, textAs, childPages } = setupAdmin();
+  let msgs = send('移除 阿明');
+  assert.match(lastText(msgs), /確定要移除「阿明」嗎？[\s\S]*Notion 裡的資料會保留/);
+  assert.deepEqual(msgs[0].quickReply.items.map((i) => i.action.text), ['確定', '取消確認']);
+  assert.ok(user(UID3), '還沒確認不會移除');
+  assert.match(lastText(send('確定')), /已移除「阿明」，Notion 資料保留/);
+  assert.equal(user(UID3), null);
+  assert.ok(childPages().every((p) => !p.archived), 'Notion 頁面沒有被封存');
+  assert.match(textAs(UID3, '今天')[0].text, /請輸入管理員給你的 6 碼邀請碼/);
+
+  send('設為管理員 媽媽');
+  assert.match(lastText(send('移除 媽媽')), /是管理員，不能移除。要先「取消管理員 媽媽」/);
+  assert.match(lastText(send('暫停 媽媽')), /是管理員，不能暫停/);
+  assert.match(lastText(send('移除 測試')), /請傳「刪除我的資料」/);
+});
+
+test('設為／取消管理員：不能取消最後一位；ADMIN_USER_IDS 改不掉', () => {
+  const { send, lastText, textAs, user, app } = setupAdmin();
+  assert.match(lastText(send('取消管理員 測試')), /是最後一位管理員，不能取消/);
+  assert.match(lastText(send('取消管理員 阿明')), /本來就不是管理員/);
+  assert.match(lastText(send('設為管理員 媽媽')), /已把「媽媽」設為管理員[\s\S]*看不到任何人的健康紀錄/);
+  assert.equal(user(UID2).role, 'admin');
+  assert.match(lastText(send('設為管理員 媽媽')), /已經是管理員了/);
+  assert.match(textAs(UID2, '使用者列表')[0].text, /👥 使用者/, '新管理員可以用管理員指令');
+
+  // 有另一位管理員後，可以取消自己
+  assert.match(lastText(send('取消管理員 測試')), /已取消「測試」的管理員/);
+  assert.match(lastText(send('使用者列表')), /看不懂/);
+  assert.match(textAs(UID2, '取消管理員 媽媽')[0].text, /最後一位管理員/);
+
+  app.props.ADMIN_USER_IDS = UID3;
+  assert.match(textAs(UID2, '取消管理員 阿明')[0].text, /列在指令碼屬性 ADMIN_USER_IDS/);
+  assert.match(textAs(UID2, '取消管理員 媽媽')[0].text, /已取消「媽媽」的管理員/, 'ADMIN_USER_IDS 的人也算一位');
+});
+
+test('名字重複：列出候選按鈕，用 User ID 執行', () => {
+  const s = setupAdmin();
+  const { send, lastText, postAs, user, app } = s;
+  app.run(`updateUser_('${UID3}', { name: '媽媽' })`);
+  const msgs = send('暫停 媽媽');
+  assert.match(lastText(msgs), /有 2 位符合「媽媽」，要哪一位？/);
+  const items = msgs[0].quickReply.items.map((i) => i.action);
+  assert.deepEqual(items.map((a) => a.label), ['媽媽（12/8 開通）', '媽媽（12/8 開通）']);
+  const data = JSON.parse(items[1].data);
+  assert.deepEqual(data, { type: 'admin', act: 'pause', target: UID3 });
+  assert.equal(user(UID3).status, 'active');
+
+  postAs(UID, data);
+  assert.equal(user(UID3).status, 'paused');
+  assert.equal(user(UID2).status, 'active');
+  assert.match(lastText(postAs(UID2, { type: 'admin', act: 'resume', target: UID3 })), /按鈕已經失效|看不懂/, '一般使用者不能用管理員按鈕');
+  assert.equal(user(UID3).status, 'paused');
+});

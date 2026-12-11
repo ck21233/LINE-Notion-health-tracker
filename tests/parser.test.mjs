@@ -222,3 +222,16 @@ test('匯出指令', () => {
   assert.deepEqual(one('匯出 全部'), { type: 'export', item: 'all' });
   assert.equal(one('匯出 照片').type, 'error');
 });
+
+test('管理員指令', () => {
+  assert.deepEqual(one('邀請列表'), { type: 'admin', act: 'invites', text: '邀請列表' });
+  assert.deepEqual(one('使用者列表'), { type: 'admin', act: 'users', text: '使用者列表' });
+  assert.deepEqual(one('取消邀請 k7qm4p'), { type: 'admin', act: 'cancelInvite', code: 'K7QM4P', text: '取消邀請 k7qm4p' });
+  assert.deepEqual(one('暫停 媽媽'), { type: 'admin', act: 'pause', name: '媽媽', text: '暫停 媽媽' });
+  assert.equal(one('恢復 媽媽').act, 'resume');
+  assert.equal(one('移除 媽媽').act, 'remove');
+  assert.deepEqual(one('設為管理員 阿明'), { type: 'admin', act: 'setAdmin', name: '阿明', text: '設為管理員 阿明' });
+  assert.equal(one('取消管理員 阿明').act, 'unsetAdmin');
+  assert.deepEqual(one('暫停'), { type: 'pause' }, '單獨的暫停是自己');
+  assert.deepEqual(one('恢復'), { type: 'resume' });
+});

@@ -6,7 +6,7 @@
  */
 
 /** 按鈕（postback）可以執行的指令 */
-const POSTBACK_TYPES_ = ['editList', 'mealMenu', 'mealDelete', 'mealSet', 'dayMenu', 'clearMetric'];
+const POSTBACK_TYPES_ = ['editList', 'mealMenu', 'mealDelete', 'mealSet', 'dayMenu', 'clearMetric', 'admin'];
 
 /** 處理按鈕（postback），回傳要回覆的 LINE 訊息陣列 */
 function handlePostback_(ctx, data) {

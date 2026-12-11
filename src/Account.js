@@ -12,14 +12,16 @@ function pausedText_() {
 function pauseCommand_(ctx) {
   const quick = [qr_('▶️ 恢復', '恢復')];
   if (ctx.status === 'paused') return { text: '⏸ 已經是暫停狀態了，傳「恢復」就能繼續使用。', quick: quick };
-  updateUser_(ctx.userId, { status: 'paused', pausedAt: new Date().toISOString() });
+  updateUser_(ctx.userId, { status: 'paused', pausedAt: new Date().toISOString(), pausedBy: ctx.userId });
   ctx.status = 'paused';
   return { text: '⏸ 已暫停，資料都會保留。\n暫停期間只能用：恢復、匯出、刪除我的資料、說明。\n傳「恢復」就能繼續使用。', quick: quick };
 }
 
 function resumeCommand_(ctx) {
   if (ctx.status !== 'paused') return { text: '▶️ 你現在就可以正常使用，不需要恢復。' };
-  updateUser_(ctx.userId, { status: 'active', pausedAt: null });
+  // 管理員代為暫停的，要由管理員恢復
+  if (ctx.user.pausedBy && ctx.user.pausedBy !== ctx.userId) return { text: '⏸ 你的帳號是管理員暫停的，請聯絡管理員恢復。\n暫停期間還是可以用：匯出、刪除我的資料、說明。' };
+  updateUser_(ctx.userId, { status: 'active', pausedAt: null, pausedBy: null });
   ctx.status = 'active';
   return { text: '▶️ 已恢復，歡迎回來！' };
 }
@@ -32,7 +34,7 @@ function otherAdminCount_(userId) {
 }
 
 function lastAdminText_() {
-  return '⚠️ 你是最後一位管理員，不能刪除。\n請先指定另一位管理員（把對方的 User ID 加進指令碼屬性 ADMIN_USER_IDS），再刪除。';
+  return '⚠️ 你是最後一位管理員，不能刪除。\n請先用「設為管理員 名字」指定另一位管理員，再刪除。';
 }
 
 function deleteMeCommand_(ctx, date) {
