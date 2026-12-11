@@ -110,6 +110,18 @@ const CONFIG = {
 
   UNDO_DEPTH: 20,
 
+  // 數值檢查：超出 min／max 直接拒絕（多半是打錯）；超過 warn 或變化太大先問「確定嗎？」
+  LIMITS: {
+    weight: { min: 20, max: 300, jump: 5, jumpDays: 7 }, // kg；和 7 天內的上一次相差超過 5 kg 要確認
+    bodyFat: { min: 3, max: 70, jump: 5 }, //               %；和上一次相差超過 5 個百分點要確認
+    water: { max: 5000, warn: 2000, dayMax: 10000 }, //    ml；單次、當天總量
+    sleep: { max: 24, warnBelow: 2, warnAbove: 14 }, //    小時
+    exercise: { max: 600, warn: 240, dayMax: 1440 }, //    分鐘；單次、當天總量
+    mealKcal: { max: 5000, warn: 2000 }, //                單筆飲食（乘上份量後）的熱量
+    multiplier: { min: 0.1, max: 20, warn: 5 }, //         份量倍數
+    goalKcal: { min: 800, max: 6000 }, //                  目標熱量
+  },
+
   // 「確定／取消」待確認動作的有效時間（分鐘）
   CONFIRM_MINUTES: 10,
 

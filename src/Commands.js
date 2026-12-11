@@ -142,8 +142,11 @@ function runCommand_(ctx, cmd, date) {
       return takePending_(ctx.userId) ? { text: '👌 已取消，沒有記錄' } : { text: '沒有需要確認的動作' };
     case 'showGoals':
       return { text: goalsText_(getGoals_(ctx.userId)) };
-    case 'setGoals':
+    case 'setGoals': {
+      const bad = checkGoals_(cmd.goals);
+      if (bad) return { text: bad };
       return { text: '🎯 目標已更新\n\n' + goalsText_(setGoals_(ctx.userId, cmd.goals)) };
+    }
     case 'search':
       return searchFoods_(ctx, cmd.keyword);
     case 'note':
@@ -151,9 +154,9 @@ function runCommand_(ctx, cmd, date) {
     case 'addFood':
       return addFood_(ctx, cmd.food);
     case 'metrics':
-      return logMetrics_(ctx, cmd.items, date);
+      return logMetrics_(ctx, cmd, date);
     case 'meal':
-      return logMeal_(ctx, cmd.meal, cmd.food, date);
+      return logMeal_(ctx, cmd, date);
     case 'askMeal':
       return askMeal_(ctx, cmd, date);
     case 'chartMenu':
@@ -200,6 +203,99 @@ function runPending_(ctx) {
   return runCommand_(ctx, p.cmd, p.date);
 }
 
+// ---------- 數值檢查 ----------
+
+/** 幾天前的說法：1 天前、2 天前… */
+function daysAgoText_(from, to) {
+  const n = daysBetween_(from, to);
+  return n === 1 ? '前一天' : n + ' 天前';
+}
+
+/**
+ * 檢查身體數據。planned = [{ it, metric, next }]，next 是寫入後的值（累加的項目是當天總量）。
+ * 回傳 { reject: [不合理的說明], warn: [可疑的說明] }
+ */
+function checkMetrics_(ctx, planned, date) {
+  const L = CONFIG.LIMITS;
+  const reject = [];
+  const warn = [];
+  const store = getStore_(ctx);
+  planned.forEach((p) => {
+    const it = p.it;
+    const next = p.next;
+    const add = it.mode === 'add';
+    if (it.key === 'weight' || it.key === 'bodyFat') {
+      const lim = L[it.key];
+      const unit = p.metric.unit;
+      if (next < lim.min || next > lim.max) {
+        reject.push(p.metric.label + ' ' + next + ' ' + unit + ' 不合理（範圍 ' + lim.min + '～' + lim.max + ' ' + unit + '）');
+        return;
+      }
+      const last = store.lastDayWith(it.key, date);
+      if (last && typeof last[it.key] === 'number') {
+        const diff = round1_(Math.abs(next - last[it.key]));
+        const within = lim.jumpDays ? daysBetween_(last.date, date) <= lim.jumpDays : true;
+        if (diff > lim.jump && within) {
+          warn.push(p.metric.label + ' ' + next + ' ' + unit + ' 和上次（' + last[it.key] + ' ' + unit + '，' + daysAgoText_(last.date, date) + '）差了 ' + diff + ' ' + unit);
+        }
+      }
+      return;
+    }
+    if (it.key === 'water' || it.key === 'exercise') {
+      const lim = L[it.key];
+      const unit = p.metric.unit;
+      if (add && it.value > lim.max) {
+        reject.push(p.metric.label + '一次 ' + it.value + ' ' + unit + ' 不合理（單次最多 ' + lim.max + ' ' + unit + '）');
+      } else if (next > lim.dayMax) {
+        reject.push(p.metric.label + '當天共 ' + next + ' ' + unit + ' 不合理（一天最多 ' + lim.dayMax + ' ' + unit + '）');
+      } else if (add && it.value > lim.warn) {
+        warn.push(p.metric.label + '一次 ' + it.value + ' ' + unit + '，比平常多很多');
+      }
+      return;
+    }
+    if (it.key === 'sleep') {
+      const lim = L.sleep;
+      if (next > lim.max) reject.push('睡眠 ' + next + ' 小時不合理（一天最多 ' + lim.max + ' 小時）');
+      else if (next < lim.warnBelow || next > lim.warnAbove) warn.push('睡眠 ' + next + ' 小時，' + (next < lim.warnBelow ? '比平常少很多' : '比平常多很多'));
+    }
+  });
+  return { reject: reject, warn: warn };
+}
+
+/**
+ * 檢查一筆飲食：份量倍數、乘上份量後的熱量。
+ * 不合理回傳拒絕的結果；可疑且還沒確認，回傳要確認的結果；沒問題回傳 null。
+ */
+function checkMealResult_(cmd, date, name, base, mult) {
+  const L = CONFIG.LIMITS;
+  const kcal = base.kcal != null ? round1_(base.kcal * mult) : null;
+  const label = name + multSuffix_(mult);
+  if (mult < L.multiplier.min || mult > L.multiplier.max) {
+    return { text: '🚫 份量 ×' + mult + ' 不合理（範圍 ×' + L.multiplier.min + '～×' + L.multiplier.max + '），「' + name + '」沒有記錄。打錯了嗎？' };
+  }
+  if (kcal != null && kcal > L.mealKcal.max) {
+    return { text: '🚫 「' + label + '」' + kcal + ' kcal 不合理（單筆最多 ' + L.mealKcal.max + ' kcal），沒有記錄。打錯了嗎？' };
+  }
+  if (cmd.confirmed) return null;
+  const warn = [];
+  if (mult > L.multiplier.warn) warn.push('份量 ×' + mult + '，比平常多很多');
+  if (kcal != null && kcal > L.mealKcal.warn) warn.push('「' + label + '」' + kcal + ' kcal，熱量很高');
+  if (!warn.length) return null;
+  return { text: warn.map((s) => '🤔 ' + s).join('\n') + '\n確定要記錄嗎？', confirm: { cmd: cmd, date: date } };
+}
+
+/** 檢查目標；不合理回傳說明文字，沒問題回傳 null */
+function checkGoals_(goals) {
+  const L = CONFIG.LIMITS;
+  if (goals.kcal != null && (goals.kcal < L.goalKcal.min || goals.kcal > L.goalKcal.max)) {
+    return '🚫 目標熱量 ' + goals.kcal + ' kcal 不合理（範圍 ' + L.goalKcal.min + '～' + L.goalKcal.max + ' kcal），目標沒有更新';
+  }
+  if (goals.weight != null && (goals.weight < L.weight.min || goals.weight > L.weight.max)) {
+    return '🚫 目標體重 ' + goals.weight + ' kg 不合理（範圍 ' + L.weight.min + '～' + L.weight.max + ' kg），目標沒有更新';
+  }
+  return null;
+}
+
 // ---------- 飲食 ----------
 
 function nutrientLine_(n) {
@@ -228,7 +324,9 @@ function notFoundText_(meal, name, prefix) {
   ].join('\n');
 }
 
-function logMeal_(ctx, meal, food, date) {
+function logMeal_(ctx, cmd, date) {
+  const meal = cmd.meal;
+  const food = cmd.food;
   const mult = food.multiplier;
   let name = food.name;
   let base;
@@ -242,6 +340,9 @@ function logMeal_(ctx, meal, food, date) {
   if (food.nutrients) {
     base = completeNutrients_(food.nutrients);
     method = CONFIG.METHOD_MANUAL;
+    // 先檢查數值，打錯的不要存進食物庫
+    const checked = checkMealResult_(cmd, date, name, base, mult);
+    if (checked) return checked;
     if (!store.findFoods(name, 'exact').length) {
       createdFoodId = store.createFood(name, base);
       extra = '📚 已存進食物庫，下次只要打「' + meal + ' ' + name + '」';
@@ -264,6 +365,8 @@ function logMeal_(ctx, meal, food, date) {
     base = f.nutrients;
     name = f.name;
     method = CONFIG.METHOD_LIBRARY;
+    const checked = checkMealResult_(cmd, date, name, base, mult);
+    if (checked) return checked;
   }
 
   const n = scaleNutrients_(base, mult);
@@ -346,7 +449,8 @@ function searchFoods_(ctx, keyword) {
 
 // ---------- 身體數據與備註 ----------
 
-function logMetrics_(ctx, items, date) {
+function logMetrics_(ctx, cmd, date) {
+  const items = cmd.items;
   const store = getStore_(ctx);
   const day = store.getDay(date) || {};
   const goals = getGoals_(ctx.userId);
@@ -356,6 +460,8 @@ function logMetrics_(ctx, items, date) {
   const lines = date === today ? [] : ['📅 ' + prettyDate_(date) + ' 補登'];
   const labels = [];
 
+  // 先算出每一項寫入後的值，檢查過了才寫
+  const planned = [];
   items.forEach((it) => {
     const metric = CONFIG.METRICS.find((m) => m.key === it.key);
     if (!store.canWriteDay(it.key)) {
@@ -367,8 +473,20 @@ function logMetrics_(ctx, items, date) {
     const next = it.mode === 'add' ? round1_((cur || 0) + it.value) : it.value;
     patch[it.key] = next;
     if (!(it.key in prev)) prev[it.key] = old;
-    labels.push(metric.label + ' ' + (it.mode === 'add' ? '+' : '') + it.value);
-    lines.push(metricLine_(ctx, metric, it, next, goals, date));
+    planned.push({ it: it, metric: metric, next: next });
+  });
+
+  const check = checkMetrics_(ctx, planned, date);
+  if (check.reject.length) {
+    return { text: check.reject.map((s) => '🚫 ' + s).join('\n') + '\n\n這則沒有記錄，打錯了嗎？' };
+  }
+  if (check.warn.length && !cmd.confirmed) {
+    return { text: check.warn.map((s) => '🤔 ' + s).join('\n') + '\n確定要記錄嗎？', confirm: { cmd: cmd, date: date } };
+  }
+
+  planned.forEach((p) => {
+    labels.push(p.metric.label + ' ' + (p.it.mode === 'add' ? '+' : '') + p.it.value);
+    lines.push(metricLine_(ctx, p.metric, p.it, p.next, goals, date));
   });
 
   if (Object.keys(patch).length) {

@@ -268,6 +268,9 @@ function mealSet_(ctx, cmd) {
     const mult = Number(cmd.mult);
     if (!(mult > 0)) return { text: '🤔 份量要大於 0' };
     if (mult === m.multiplier) return { text: '「' + m.name + '」本來就是 ×' + mult + '，沒有變更', quick: afterEditQuick_(m.date) };
+    // 數值檢查：用「一份」的營養值和新份量來算
+    const checked = checkMealResult_(cmd, m.date, m.baseName, scaleNutrients_(m.nutrients, 1 / m.multiplier), mult);
+    if (checked) return checked;
     patch.multiplier = mult;
     patch.nutrients = scaleNutrients_(m.nutrients, mult / m.multiplier);
     patch.name = m.baseName + multSuffix_(mult);

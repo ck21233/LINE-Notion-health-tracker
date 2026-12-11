@@ -563,3 +563,92 @@ test('身體數據：清除與撤銷；選單只列有值的項目', () => {
   post({ type: 'clearMetric', key: 'water', date: '2026-12-08' });
   assert.equal(notion.val(day, '飲水量'), null);
 });
+
+// ---------------- 數值檢查 ----------------
+
+test('數值檢查：體重、體脂不合理直接拒絕，什麼都不寫', () => {
+  const { send, lastText, live, ids } = setup();
+  assert.match(lastText(send('體重 650')), /🚫 體重 650 kg 不合理（範圍 20～300 kg）[\s\S]*沒有記錄/);
+  assert.match(lastText(send('體重 19.9')), /不合理/);
+  assert.match(lastText(send('體脂 80')), /體脂 80 % 不合理/);
+  assert.equal(live(ids.daily).length, 0);
+  assert.doesNotMatch(lastText(send('體重 300')), /不合理/, '邊界值可以');
+});
+
+test('數值檢查：體重和 7 天內的上一次差超過 5 kg 要確認', () => {
+  const { send, lastText, live, ids, notion, app } = setup();
+  app.clock.now = NOON - 2 * 86400000;
+  send('體重 65.2');
+  app.clock.now = NOON;
+  const msgs = send('體重 56.2');
+  assert.match(lastText(msgs), /體重 56.2 kg 和上次（65.2 kg，2 天前）差了 9 kg\n確定要記錄嗎？/);
+  assert.deepEqual(msgs[0].quickReply.items.map((i) => i.action.text), ['確定', '取消確認']);
+  const today = () => live(ids.daily).find((p) => notion.val(p, '日期') === '2026-12-08');
+  assert.ok(!today() || notion.val(today(), '體重') == null);
+  assert.match(lastText(send('確定')), /體重 56.2 kg（上次 65.2，-9）/);
+  assert.equal(notion.val(today(), '體重'), 56.2);
+
+  assert.doesNotMatch(lastText(send('體重 60.2')), /確定要記錄/, '差 5 kg 以內不用確認');
+  app.clock.now = NOON + 8 * 86400000;
+  assert.doesNotMatch(lastText(send('體重 66')), /確定要記錄/, '超過 7 天不用確認');
+});
+
+test('數值檢查：喝水、運動、睡眠', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  assert.match(lastText(send('水 6000')), /飲水一次 6000 ml 不合理/);
+  assert.match(lastText(send('水 2500')), /飲水一次 2500 ml，比平常多很多\n確定要記錄嗎？/);
+  send('取消確認');
+  send('水 =8000');
+  assert.match(lastText(send('水 3000')), /飲水當天共 11000 ml 不合理（一天最多 10000 ml）/);
+  assert.match(lastText(send('水 =12000')), /當天共 12000 ml 不合理/);
+  const day = live(ids.daily)[0];
+  assert.equal(notion.val(day, '飲水量'), 8000);
+
+  assert.match(lastText(send('運動 700')), /運動一次 700 分鐘 不合理/);
+  assert.match(lastText(send('運動 300')), /比平常多很多/);
+  assert.match(lastText(send('睡 25')), /睡眠 25 小時不合理/);
+  assert.match(lastText(send('睡 1.5')), /睡眠 1.5 小時，比平常少很多/);
+  assert.match(lastText(send('確定')), /睡眠 1.5 小時/);
+  assert.equal(notion.val(day, '睡眠時間'), 1.5);
+});
+
+test('數值檢查：飲食熱量與份量；打錯的不會存進食物庫', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const foods = () => live(ids.food).map((p) => notion.val(p, '食物名稱'));
+  assert.match(lastText(send('點心 豪華大餐 6000/10/10/10')), /🚫 「豪華大餐」6000 kcal 不合理/);
+  assert.ok(!foods().includes('豪華大餐'));
+  assert.equal(live(ids.meal).length, 0);
+
+  assert.match(lastText(send('晚餐 吃到飽 2500/50/100/200')), /「吃到飽」2500 kcal，熱量很高\n確定要記錄嗎？/);
+  assert.ok(!foods().includes('吃到飽'));
+  assert.match(lastText(send('確定')), /晚餐：吃到飽/);
+  assert.ok(foods().includes('吃到飽'));
+
+  assert.match(lastText(send('午餐 鮪魚飯糰 x30')), /份量 ×30 不合理/);
+  assert.match(lastText(send('午餐 鮪魚飯糰 x6')), /份量 ×6，比平常多很多/);
+  assert.equal(live(ids.meal).length, 1);
+  assert.match(lastText(send('午餐 鮪魚飯糰 x0.05')), /份量 ×0.05 不合理/);
+});
+
+test('數值檢查：多行訊息只擋有問題的那一行', () => {
+  const { send, lastText, live, ids } = setup();
+  const t = lastText(send('早餐 鮪魚飯糰\n體重 650'));
+  assert.match(t, /早餐：鮪魚飯糰/);
+  assert.match(t, /體重 650 kg 不合理/);
+  assert.equal(live(ids.meal).length, 1);
+});
+
+test('數值檢查：改份量與目標', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  send('早餐 鮪魚飯糰');
+  send('修改');
+  assert.match(lastText(send('改 1 x30')), /份量 ×30 不合理/);
+  assert.match(lastText(send('改 1 x6')), /份量 ×6，比平常多很多/);
+  assert.equal(notion.val(live(ids.meal)[0], '熱量 (kcal)'), 193);
+  send('確定');
+  assert.equal(notion.val(live(ids.meal)[0], '熱量 (kcal)'), 1158);
+
+  assert.match(lastText(send('目標 熱量 500')), /目標熱量 500 kcal 不合理/);
+  assert.match(lastText(send('目標 體重 10')), /目標體重 10 kg 不合理/);
+  assert.match(lastText(send('目標')), /熱量：2000 kcal/, '目標沒有被改');
+});
