@@ -34,6 +34,9 @@ const HELP_TEXT = [
   '➕ 新增食物 茶葉蛋 70/6/5/1：只存食物庫、不記錄',
   '🗒 備註 今天聚餐',
   '📈 圖表：體重圖、熱量圖、營養圖、生活圖（可加天數，例如 體重圖 90）',
+  '',
+  '⏸ 暫停／恢復：暫時停用，資料保留',
+  '🗑 刪除我的資料：刪除所有紀錄並取消開通',
 ].join('\n');
 
 /** 處理一整則文字訊息，回傳要回覆的 LINE 訊息陣列 */
@@ -54,7 +57,7 @@ function handleText_(ctx, text) {
  */
 function runCommands_(ctx, cmds) {
   // 傳了「確定／取消」以外的指令，就放棄還在等確認的動作
-  if (!cmds.every((c) => c.type === 'confirm' || c.type === 'cancelConfirm')) clearPending_(ctx.userId);
+  if (!cmds.every((c) => c.type === 'confirm' || c.type === 'cancelConfirm' || c.type === 'confirmDelete')) clearPending_(ctx.userId);
 
   const today = logicalDate_(0);
   const texts = [];
@@ -62,6 +65,13 @@ function runCommands_(ctx, cmds) {
   const extra = [];
   const logged = [];
   let quick = null;
+
+  // 暫停中：只執行允許的指令，其他的提醒一次
+  if (ctx.status === 'paused' && cmds.some((c) => PAUSED_ALLOWED_.indexOf(c.type) < 0)) {
+    cmds = cmds.filter((c) => PAUSED_ALLOWED_.indexOf(c.type) >= 0);
+    texts.push(pausedText_());
+    quick = [qr_('▶️ 恢復', '恢復'), qr_('❓ 說明', '說明')];
+  }
 
   cmds.forEach((cmd) => {
     let r;
@@ -129,6 +139,14 @@ function runCommand_(ctx, cmd, date) {
       return { text: HELP_TEXT };
     case 'whoami':
       return { text: '你的 LINE User ID：\n' + ctx.userId };
+    case 'pause':
+      return pauseCommand_(ctx);
+    case 'resume':
+      return resumeCommand_(ctx);
+    case 'deleteMe':
+      return deleteMeCommand_(ctx, date);
+    case 'confirmDelete':
+      return confirmDeleteCommand_(ctx);
     case 'invite':
       // 管理員指令：其他人傳了就當作看不懂
       if (ctx.role !== 'admin') return runCommand_(ctx, { type: 'unknown', text: cmd.text }, date);
@@ -202,6 +220,9 @@ function confirmQuick_() {
 }
 
 function runPending_(ctx) {
+  const pending = getPending_(ctx.userId);
+  // 刪除資料一定要親手輸入「確認刪除」，「確定」不算
+  if (pending && pending.kind === 'deleteMe') return { text: '要刪除所有資料，請輸入：確認刪除', quick: [] };
   const p = takePending_(ctx.userId);
   if (!p) return { text: '沒有需要確認的動作（超過 ' + CONFIG.CONFIRM_MINUTES + ' 分鐘就會失效，請重新輸入）' };
   return runCommand_(ctx, p.cmd, p.date);

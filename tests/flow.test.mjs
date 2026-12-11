@@ -906,3 +906,136 @@ test('開通中：同一組碼不會被另一人搶用；過期、自己架', ()
   assert.match(postAs(UID2, { type: 'join', code: code2 })[0].text, /已經過期或用過了/);
   assert.equal(user(UID2), null);
 });
+
+// ---------------- 暫停／恢復、刪除我的資料 ----------------
+
+test('暫停：記錄指令被擋，說明和恢復可以用；資料保留', () => {
+  const { send, lastText, app, live, ids } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  let t = lastText(send('暫停'));
+  assert.match(t, /已暫停，資料都會保留/);
+  assert.equal(JSON.parse(app.props['user:' + UID]).status, 'paused');
+  assert.match(lastText(send('暫停')), /已經是暫停狀態/);
+
+  let msgs = send('午餐 鮪魚飯糰');
+  assert.match(lastText(msgs), /目前暫停中，傳「恢復」就能繼續使用/);
+  assert.deepEqual(msgs[0].quickReply.items.map((i) => i.action.label), ['▶️ 恢復', '❓ 說明']);
+  assert.equal(live(ids.meal).length, 1);
+  t = lastText(send('說明\n體重 65'));
+  assert.match(t, /目前暫停中/);
+  assert.match(t, /早餐 茶葉蛋/);
+  assert.equal(live(ids.daily).length, 1, '體重沒有寫入（只有早餐建立的那天）');
+  assert.match(lastText(send('今天')), /目前暫停中/);
+
+  assert.match(lastText(send('恢復')), /已恢復/);
+  assert.match(lastText(send('恢復')), /不需要恢復/);
+  assert.match(lastText(send('午餐 鮪魚飯糰')), /午餐：鮪魚飯糰/);
+});
+
+test('暫停中按修改按鈕也會被擋', () => {
+  const { send, post, lastText } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  send('暫停');
+  assert.match(lastText(post({ type: 'editList', date: '2026-12-08' })), /目前暫停中/);
+});
+
+function joined(s, text) {
+  const code = s.invite(text || '邀請 媽媽');
+  s.postAs(UID2, { type: 'join', code });
+  return s.user(UID2);
+}
+
+test('刪除我的資料：一定要親手輸入確認刪除；頁面、屬性、圖表都清掉', () => {
+  const s = setupInvite();
+  const { textAs, user, childDbs, childPages, app } = s;
+  const u = joined(s);
+  textAs(UID2, '目標 熱量 1800');
+  textAs(UID2, '早餐 茶葉蛋 70/6/5/1');
+  const folder = app.drive.getFolderById('x');
+  folder.createFile({ name: app.run(`chartOwnerTag_('${UID2}')`) + '_weight.png' });
+  folder.createFile({ name: app.run(`chartOwnerTag_('${UID}')`) + '_weight.png' });
+  assert.match(app.run(`chartOwnerTag_('${UID2}')`), /^u[0-9a-f]{12}$/);
+
+  const warn = textAs(UID2, '刪除我的資料')[0];
+  assert.match(warn.text, /會刪除你所有的健康紀錄[\s\S]*30 天內管理員還能救回[\s\S]*建議先傳「匯出」備份[\s\S]*輸入：確認刪除/);
+  assert.equal(warn.quickReply, undefined, '不給按鈕');
+  assert.match(textAs(UID2, '確定')[0].text, /請輸入：確認刪除/);
+  assert.ok(user(UID2), '「確定」不會刪除');
+
+  assert.match(textAs(UID2, '確認刪除')[0].text, /已刪除你的資料並取消開通/);
+  assert.equal(user(UID2), null);
+  ['goals:', 'undo:', 'prefs:'].forEach((p) => assert.equal(app.props[p + UID2], undefined, p));
+  const page = childPages()[0];
+  assert.equal(page.id.replace(/-/g, ''), u.page);
+  assert.equal(page.archived, true);
+  assert.ok(childDbs(page.id).every((d) => d.archived));
+  assert.deepEqual(app.drive.files.map((f) => f.trashed), [true, false], '只刪自己的圖');
+  assert.match(textAs(UID2, '今天')[0].text, /請輸入管理員給你的 6 碼邀請碼/);
+});
+
+test('刪除我的資料：沒有先問、過期、中途傳別的指令都不會刪', () => {
+  const s = setupInvite();
+  const { textAs, user, app } = s;
+  joined(s);
+  assert.match(textAs(UID2, '確認刪除')[0].text, /沒有等待中的刪除/);
+  textAs(UID2, '刪除我的資料');
+  textAs(UID2, '今天');
+  assert.match(textAs(UID2, '確認刪除')[0].text, /沒有等待中的刪除/);
+  textAs(UID2, '刪除我的資料');
+  assert.match(textAs(UID2, '取消')[0].text, /取消/);
+  assert.match(textAs(UID2, '確認刪除')[0].text, /沒有等待中的刪除/);
+  textAs(UID2, '刪除我的資料');
+  app.clock.now += 11 * 60000;
+  assert.match(textAs(UID2, '確認刪除')[0].text, /沒有等待中的刪除/);
+  assert.ok(user(UID2));
+});
+
+test('最後一位管理員不能刪除', () => {
+  const s = setupInvite();
+  const { send, lastText, user, textAs } = s;
+  joined(s);
+  s.app.props.ADMIN_USER_IDS = UID3; // 沒開通的人不算
+  assert.match(lastText(send('刪除我的資料')), /你是最後一位管理員，不能刪除/);
+  s.app.run(`updateUser_('${UID2}', { role: 'admin' })`);
+  assert.match(lastText(send('刪除我的資料')), /輸入：確認刪除/);
+  // 另一位管理員在確認前被取消，執行時再檢查一次
+  s.app.run(`updateUser_('${UID2}', { role: 'member' })`);
+  assert.match(lastText(send('確認刪除')), /最後一位管理員/);
+  assert.ok(user(UID));
+  assert.match(textAs(UID2, '說明')[0].text, /早餐 茶葉蛋/);
+});
+
+test('刪除我的資料：共用食物庫不刪；舊使用者逐一封存，別人也在用的資料庫不動', () => {
+  const s = setupInvite();
+  const { textAs, user, notion, ids, childPages, app } = s;
+  joined(s, '邀請 媽媽 共用食物庫');
+  textAs(UID2, '刪除我的資料');
+  textAs(UID2, '確認刪除');
+  assert.equal(user(UID2), null);
+  assert.equal(childPages()[0].archived, true);
+  assert.equal(notion.dbs[ids.food].archived, undefined, '管理員的食物庫還在');
+
+  // 舊使用者：沒有上層頁面，食物庫和管理員共用
+  const d = 'dddddddddddddddddddddddddddddddd';
+  const m = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  notion.addDb(d, { Title: 'title', 日期: 'date' });
+  notion.addDb(m, { '吃了啥?': 'title', 日期: 'date' });
+  app.run(`saveUser_('${UID3}', { name: '阿明', role: 'member', status: 'active', daily: '${d}', meal: '${m}', food: '${ids.food}' })`);
+  notion.calls.length = 0;
+  textAs(UID3, '刪除我的資料');
+  assert.match(textAs(UID3, '確認刪除')[0].text, /已刪除/);
+  assert.deepEqual(notion.calls.filter((c) => c.method === 'delete').map((c) => c.path).sort(), ['/blocks/' + d, '/blocks/' + m].sort());
+  assert.equal(notion.dbs[d].archived, true);
+  assert.equal(notion.dbs[ids.food].archived, undefined);
+  assert.ok(user(UID), '管理員不受影響');
+});
+
+test('刪除我的資料：Notion 失敗時帳號保留', () => {
+  const s = setupInvite();
+  const { textAs, user, notion } = s;
+  joined(s);
+  textAs(UID2, '刪除我的資料');
+  notion.failures.push({ method: 'patch', re: /^\/pages\// });
+  assert.match(textAs(UID2, '確認刪除')[0].text, /刪除 Notion 資料時失敗了[\s\S]*帳號和資料都還在/);
+  assert.ok(user(UID2));
+});

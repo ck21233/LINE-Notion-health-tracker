@@ -177,6 +177,12 @@ export function makeFakeNotion() {
       }
       return { results: list.slice(0, body.page_size || 100), has_more: false };
     }
+    if (method === 'delete' && (m = p.match(/^\/blocks\/([\w-]+)$/))) {
+      const target = dbs[bare(m[1])] || pages[bare(m[1])];
+      if (!target) throw { code: 404, message: 'Could not find block' };
+      target.archived = true;
+      return target;
+    }
     if (method === 'post' && p === '/pages' && body.parent.page_id) {
       if (!pages[bare(body.parent.page_id)]) throw { code: 404, message: 'Could not find page' };
       return addPage(body.properties.title.title.map((t) => t.text.content).join(''), body.parent.page_id);
@@ -247,6 +253,10 @@ export function loadApp({ notion, now }) {
       formatDate,
       sleep() {},
       getUuid: () => crypto.randomUUID(),
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      Charset: { UTF_8: 'utf8' },
+      // Apps Script 回傳有號位元組陣列
+      computeDigest: (alg, s) => Array.from(crypto.createHash(alg).update(s, 'utf8').digest()).map((b) => (b > 127 ? b - 256 : b)),
     },
     UrlFetchApp: {
       fetch(url, opt) {
@@ -275,7 +285,7 @@ export function loadApp({ notion, now }) {
   fs.readdirSync(SRC).filter((f) => f.endsWith('.js')).sort().forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(SRC, f), 'utf8'), ctx, { filename: f });
   });
-  return { run: (expr) => vm.runInContext(expr, ctx), ctx, props, cache, lineCalls, clock, charts: g.Charts };
+  return { run: (expr) => vm.runInContext(expr, ctx), ctx, props, cache, lineCalls, clock, charts: g.Charts, drive: g.DriveApp };
 }
 
 function makeFakeCharts() {
@@ -294,7 +304,10 @@ function makeFakeCharts() {
       setOption(k, v) { spec.options[k] = v; return b; },
       setStacked() { spec.stacked = true; return b; },
       setPointStyle() { return b; },
-      build() { rendered.push(spec); return { getAs: () => ({ setName: () => ({}) }) }; },
+      build() {
+        rendered.push(spec);
+        return { getAs: () => { const blob = { setName(n) { blob.name = n; return blob; } }; return blob; } };
+      },
     };
     return b;
   };
@@ -328,17 +341,34 @@ function makeFakeCharts() {
 
 function makeFakeDrive() {
   let n = 0;
+  const files = [];
   const folder = {
     isTrashed: () => false,
     getUrl: () => 'https://drive.example/folder',
     getId: () => 'folder1',
-    getFiles: () => ({ hasNext: () => false }),
-    createFile: () => {
+    getFiles: () => {
+      const list = files.filter((f) => !f.trashed);
+      let i = 0;
+      return { hasNext: () => i < list.length, next: () => list[i++] };
+    },
+    createFile: (blob) => {
       n += 1;
-      return { getId: () => 'file' + n, setSharing() {} };
+      const f = {
+        name: blob && blob.name,
+        trashed: false,
+        created: Date.now(),
+        getId: () => 'file' + n,
+        getName: () => f.name,
+        getDateCreated: () => new Date(f.created),
+        setTrashed: (v) => (f.trashed = v),
+        setSharing() {},
+      };
+      files.push(f);
+      return f;
     },
   };
   return {
+    files,
     Access: { ANYONE_WITH_LINK: 'a' },
     Permission: { VIEW: 'v' },
     getFolderById: () => folder,

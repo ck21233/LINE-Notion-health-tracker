@@ -139,6 +139,11 @@ function parseCommand_(t) {
   if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo', word: t };
   if (/^(我的id|id|whoami)$/i.test(t)) return { type: 'whoami' };
 
+  if (/^刪除我的(資料|帳號|紀錄)$/.test(t)) return { type: 'deleteMe' };
+  if (t === '確認刪除') return { type: 'confirmDelete' };
+  if (t === '暫停') return { type: 'pause' };
+  if (t === '恢復') return { type: 'resume' };
+
   let inv = t.match(/^邀請(?!列表)\s*(.*)$/);
   if (inv) {
     const rest = inv[1].trim();

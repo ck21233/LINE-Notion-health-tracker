@@ -204,3 +204,12 @@ test('邀請指令', () => {
   assert.equal(one('邀請 共用食物庫').name, '');
   assert.notEqual(one('邀請列表').type, 'invite');
 });
+
+test('暫停、恢復、刪除我的資料', () => {
+  assert.deepEqual(one('暫停'), { type: 'pause' });
+  assert.deepEqual(one('恢復'), { type: 'resume' });
+  assert.deepEqual(one('刪除我的資料'), { type: 'deleteMe' });
+  assert.deepEqual(one('確認刪除'), { type: 'confirmDelete' });
+  assert.equal(one('刪除 2').type, 'mealDelete');
+  assert.equal(one('刪除上一筆').type, 'undo');
+});
