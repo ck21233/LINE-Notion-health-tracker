@@ -144,16 +144,17 @@ function logMeal_(ctx, meal, food, date) {
   let method;
   let createdFoodId = null;
   let extra = '';
+  const store = getStore_(ctx);
 
   if (food.nutrients) {
     base = completeNutrients_(food.nutrients);
     method = CONFIG.METHOD_MANUAL;
-    if (!findFoods_(ctx, name, 'exact').length) {
-      createdFoodId = createFood_(ctx, name, base);
+    if (!store.findFoods(name, 'exact').length) {
+      createdFoodId = store.createFood(name, base);
       extra = '📚 已存進食物庫，下次只要打「' + meal + ' ' + name + '」';
     }
   } else {
-    const foods = findFoods_(ctx, name, 'auto');
+    const foods = store.findFoods(name, 'auto');
     if (!foods.length) return { text: notFoundText_(meal, name) };
     const exact = foods.find((f) => f.name === name);
     if (!exact && foods.length > 1) {
@@ -174,18 +175,7 @@ function logMeal_(ctx, meal, food, date) {
 
   const n = scaleNutrients_(base, mult);
   const mealName = name + multSuffix_(mult);
-  const meal_ = { name: mealName, meal: meal, date: date, nutrients: n, method: method };
-
-  let id;
-  try {
-    meal_.dailyId = getDailyId_(ctx, date, true);
-    id = createMeal_(ctx, meal_);
-  } catch (err) {
-    // 快取裡的每日頁面可能已被刪掉，重新找一次
-    forgetDailyId_(ctx, date);
-    meal_.dailyId = getDailyId_(ctx, date, true);
-    id = createMeal_(ctx, meal_);
-  }
+  const id = store.createMeal({ name: mealName, meal: meal, date: date, nutrients: n, method: method });
 
   pushUndo_(ctx.userId, { type: 'meal', label: meal + ' ' + mealName, pages: [id], food: createdFoodId });
 
@@ -197,7 +187,7 @@ function logMeal_(ctx, meal, food, date) {
 
 /** 記錄後附上今日累計 */
 function progressText_(ctx, date, logged) {
-  const meals = mealsInRange_(ctx, date, date);
+  const meals = getStore_(ctx).mealsInRange(date, date);
   const ids = {};
   meals.forEach((m) => (ids[m.id.replace(/-/g, '')] = true));
   logged.forEach((l) => {
@@ -228,7 +218,7 @@ function suggestedMealOrder_() {
 /** 只打食物名稱時，先確認食物庫有，再跳出餐別按鈕 */
 function askMeal_(ctx, cmd) {
   const food = cmd.food;
-  if (!food.nutrients && !findFoods_(ctx, food.name, 'auto').length) {
+  if (!food.nutrients && !getStore_(ctx).findFoods(food.name, 'auto').length) {
     return { text: '🤔 看不懂「' + cmd.raw + '」，食物庫裡也找不到。\n\n要記錄飲食請加上餐別，例如：\n早餐 ' + food.name + ' 550/17/30/58\n\n傳「說明」可以看所有指令。' };
   }
   return {
@@ -238,17 +228,18 @@ function askMeal_(ctx, cmd) {
 }
 
 function addFood_(ctx, food) {
-  if (findFoods_(ctx, food.name, 'exact').length) {
+  const store = getStore_(ctx);
+  if (store.findFoods(food.name, 'exact').length) {
     return { text: '食物庫已經有「' + food.name + '」了。\n要修改數值請直接到 Notion 改。' };
   }
   const n = completeNutrients_(food.nutrients);
-  const id = createFood_(ctx, food.name, n);
+  const id = store.createFood(food.name, n);
   pushUndo_(ctx.userId, { type: 'food', label: '新增食物 ' + food.name, food: id });
   return { text: '📚 已存進食物庫：' + food.name + '\n' + nutrientLine_(n) };
 }
 
 function searchFoods_(ctx, keyword) {
-  const foods = findFoods_(ctx, keyword, 'contains');
+  const foods = getStore_(ctx).findFoods(keyword, 'contains');
   if (!foods.length) return { text: '🔍 食物庫找不到包含「' + keyword + '」的項目' };
   const lines = ['🔍 食物庫「' + keyword + '」（' + foods.length + ' 筆）'];
   foods.slice(0, 15).forEach((f) => lines.push('• ' + f.name + '\n　' + (nutrientLine_(f.nutrients) || '（沒有營養數值）')));
@@ -259,34 +250,32 @@ function searchFoods_(ctx, keyword) {
 // ---------- 身體數據與備註 ----------
 
 function logMetrics_(ctx, items, date) {
-  const dailyId = getDailyId_(ctx, date, true);
-  const schema = getSchema_(ctx, ctx.dailyDb);
-  const page = notionGetPage_(ctx, dailyId);
+  const store = getStore_(ctx);
+  const day = store.getDay(date) || {};
   const goals = getGoals_(ctx.userId);
-  const props = {};
-  const changes = [];
+  const patch = {};
+  const prev = {};
   const lines = [];
   const labels = [];
 
   items.forEach((it) => {
     const metric = CONFIG.METRICS.find((m) => m.key === it.key);
-    const field = resolveProp_(schema, CONFIG.DAILY[it.key]);
-    if (!field || schema.types[field] !== 'number') {
+    if (!store.canWriteDay(it.key)) {
       lines.push('⚠️ 「每日健康紀錄」沒有「' + [].concat(CONFIG.DAILY[it.key])[0] + '」數字欄位');
       return;
     }
-    const prev = readPropValue_(page.properties[field]);
-    const cur = props[field] ? props[field].number : prev;
+    const old = day[it.key] == null ? null : day[it.key];
+    const cur = it.key in patch ? patch[it.key] : old;
     const next = it.mode === 'add' ? round1_((cur || 0) + it.value) : it.value;
-    props[field] = { number: next };
-    if (!changes.some((c) => c.field === field)) changes.push({ field: field, prev: prev == null ? null : prev });
+    patch[it.key] = next;
+    if (!(it.key in prev)) prev[it.key] = old;
     labels.push(metric.label + ' ' + (it.mode === 'add' ? '+' : '') + it.value);
     lines.push(metricLine_(ctx, metric, it, next, goals, date));
   });
 
-  if (Object.keys(props).length) {
-    notionUpdatePage_(ctx, dailyId, props);
-    pushUndo_(ctx.userId, { type: 'props', db: 'daily', page: dailyId, changes: changes, label: labels.join('、') });
+  if (Object.keys(patch).length) {
+    store.updateDay(date, patch);
+    pushUndo_(ctx.userId, { type: 'day', date: date, prev: prev, label: labels.join('、') });
   }
   return { text: lines.join('\n'), quick: [qr_('↩️ 撤銷', '撤銷'), qr_('📋 今天', '今天'), qr_('⚖️ 體重圖', '體重圖')] };
 }
@@ -295,7 +284,7 @@ function metricLine_(ctx, metric, it, next, goals, date) {
   const head = metric.emoji + ' ' + metric.label + ' ';
   if (metric.key === 'weight' || metric.key === 'bodyFat') {
     let s = head + next + ' ' + metric.unit;
-    const last = lastDailyWith_(ctx, metric.key, date);
+    const last = getStore_(ctx).lastDayWith(metric.key, date);
     if (last && typeof last[metric.key] === 'number') {
       const diff = round1_(next - last[metric.key]);
       s += '（上次 ' + last[metric.key] + '，' + (diff > 0 ? '+' : '') + diff + '）';
@@ -314,43 +303,45 @@ function metricLine_(ctx, metric, it, next, goals, date) {
 }
 
 function addNote_(ctx, text, date) {
-  const dailyId = getDailyId_(ctx, date, true);
-  const schema = getSchema_(ctx, ctx.dailyDb);
-  const field = resolveProp_(schema, CONFIG.DAILY.note);
-  if (!field) return { text: '⚠️ 「每日健康紀錄」沒有「' + CONFIG.DAILY.note + '」欄位' };
-  const page = notionGetPage_(ctx, dailyId);
-  const prev = readPropValue_(page.properties[field]) || '';
+  const store = getStore_(ctx);
+  if (!store.canWriteDay('note')) return { text: '⚠️ 「每日健康紀錄」沒有「' + CONFIG.DAILY.note + '」欄位' };
+  const day = store.getDay(date) || {};
+  const prev = day.note || '';
   const next = prev ? prev + '；' + text : text;
-  const props = {};
-  props[field] = buildPropValue_(schema.types[field], next);
-  notionUpdatePage_(ctx, dailyId, props);
-  pushUndo_(ctx.userId, { type: 'props', db: 'daily', page: dailyId, changes: [{ field: field, prev: prev }], label: '備註' });
+  store.updateDay(date, { note: next });
+  pushUndo_(ctx.userId, { type: 'day', date: date, prev: { note: prev }, label: '備註' });
   return { text: '🗒 已加入備註：' + text };
 }
 
 // ---------- 撤銷 ----------
 
+/**
+ * 撤銷紀錄的格式：
+ *   { type: 'meal', label, pages: [飲食明細 ID], food: 一起新增的食物 ID 或 null }
+ *   { type: 'food', label, food: 食物 ID }
+ *   { type: 'day', label, date, prev: { water: 500, note: '' } }   每日紀錄改之前的值
+ *   { type: 'props', label, db, page, changes: [{ field, prev }] }  舊格式，仍可還原
+ */
 function undo_(ctx) {
   const a = popUndo_(ctx.userId);
   if (!a) return { text: '沒有可以撤銷的紀錄了' };
+  const store = getStore_(ctx);
   try {
     if (a.type === 'meal') {
-      a.pages.forEach((id) => notionArchivePage_(ctx, id));
-      if (a.food) notionArchivePage_(ctx, a.food);
+      a.pages.forEach((id) => store.archiveMeal(id));
+      if (a.food) store.archiveFood(a.food);
       return { text: '↩️ 已撤銷：' + a.label + (a.food ? '\n（也從食物庫移除了）' : '') };
     }
     if (a.type === 'food') {
-      notionArchivePage_(ctx, a.food);
+      store.archiveFood(a.food);
+      return { text: '↩️ 已撤銷：' + a.label };
+    }
+    if (a.type === 'day') {
+      store.updateDay(a.date, a.prev);
       return { text: '↩️ 已撤銷：' + a.label };
     }
     if (a.type === 'props') {
-      const schema = getSchema_(ctx, ctx.dailyDb);
-      const props = {};
-      a.changes.forEach((c) => {
-        const v = buildPropValue_(schema.types[c.field], c.prev);
-        if (v !== undefined) props[c.field] = v;
-      });
-      notionUpdatePage_(ctx, a.page, props);
+      store.restoreLegacyProps(a);
       return { text: '↩️ 已撤銷：' + a.label };
     }
   } catch (err) {
@@ -371,11 +362,11 @@ function bar_(v, goal) {
 }
 
 function summaryText_(ctx, date) {
-  const meals = mealsInRange_(ctx, date, date);
+  const store = getStore_(ctx);
+  const meals = store.mealsInRange(date, date);
   const t = sumNutrients_(meals);
   const g = getGoals_(ctx.userId);
-  const dailyId = getDailyId_(ctx, date, false);
-  const d = dailyId ? toDaily_(notionGetPage_(ctx, dailyId)) : {};
+  const d = store.getDay(date) || {};
 
   const lines = ['📋 ' + prettyDate_(date) + ' 健康小結', ''];
 

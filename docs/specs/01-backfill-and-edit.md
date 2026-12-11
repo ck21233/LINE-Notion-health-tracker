@@ -205,25 +205,25 @@
 Commands.js   只處理指令邏輯，只認得欄位 key（weight、water、kcal…）
      │
      ▼
-Store.js      存取介面（store_ 物件），輸入輸出都是一般的 JS 物件
+Store.js      存取介面 getStore_(ctx)，輸入輸出都是一般的 JS 物件
      │
      ▼
 StoreNotion.js  Notion 實作：欄位名稱對應、schema、查詢、封存
 Notion.js       Notion API 工具（不變）
 ```
 
-`store_` 提供的方法：
+`getStore_(ctx)` 回傳的物件提供這些方法（已實作，`getMeal`、`updateMeal` 隨第 2 節一起加）：
 
 | 分類 | 方法 |
 |---|---|
-| 每日紀錄 | `getDay(date)`、`updateDay(date, {weight: 65})`、`daysInRange(start, end)`、`lastDayWith(key, before)` |
+| 每日紀錄 | `getDay(date)`、`canWriteDay(key)`、`updateDay(date, {weight: 65})`、`daysInRange(start, end)`、`lastDayWith(key, before)` |
 | 飲食明細 | `createMeal(m)`、`getMeal(id)`、`updateMeal(id, patch)`、`archiveMeal(id, archived)`、`mealsInRange(start, end)` |
 | 食物庫 | `findFoods(name, mode)`、`createFood(name, nutrients)`、`archiveFood(id, archived)` |
 
 規則：
 
 - 回傳值裡的數值用 key 表示，例如 `{ weight: 65, water: 1250 }`，不出現 Notion 欄位名稱
-- 撤銷紀錄改存 key 和舊值，例如 `{ type: 'updateDay', date, prev: { water: 750 } }`
+- 撤銷紀錄改存 key 和舊值，例如 `{ type: 'day', date, prev: { water: 750 } }`
 - 舊格式的撤銷紀錄（有 `field`）**繼續支援**：保留一個舊格式分支，依紀錄裡的 `db` 找對應的 schema 還原。舊紀錄最多 20 筆，用完自然就不會再出現，但分支不刪
 - 使用者設定（目標、撤銷堆疊）暫時留在 `Users.js`，規格二再一起整理
 

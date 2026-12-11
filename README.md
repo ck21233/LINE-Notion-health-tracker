@@ -61,7 +61,8 @@ src/                 ← 上傳到 Apps Script 的程式（clasp 的 rootDir）
   Main.js            webhook 進入點 doPost
   Parser.js          把訊息解析成指令（純函式，可單元測試）
   Commands.js        各指令的處理邏輯
-  Store.js           每日紀錄／飲食明細／食物庫的讀寫
+  Store.js           存取層介面（getStore_）與日期工具，指令邏輯只透過它讀寫資料
+  StoreNotion.js     存取層的 Notion 實作：每日紀錄／飲食明細／食物庫
   Notion.js          Notion API 工具（依欄位型別自動組值、不存在的欄位自動略過）
   Line.js            LINE 回覆、Quick Reply、載入動畫
   Charts.js          畫圖並存到 Google Drive

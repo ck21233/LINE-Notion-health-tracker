@@ -32,7 +32,7 @@ function avg_(arr) {
 const NOT_ENOUGH_ = '📈 資料還不夠畫圖，至少要有 2 天的紀錄喔！';
 
 function weightCharts_(ctx, start, end, goals, range) {
-  const daily = dailyInRange_(ctx, start, end);
+  const daily = getStore_(ctx).daysInRange(start, end);
   const C = CONFIG.CHART_COLORS;
   const w = daily.filter((d) => typeof d.weight === 'number');
   if (w.length < 2) return { text: NOT_ENOUGH_ + '\n（' + range + '只有 ' + w.length + ' 天有體重）' };
@@ -71,7 +71,7 @@ function weightCharts_(ctx, start, end, goals, range) {
 
 /** 依日期加總飲食明細 */
 function mealTotalsByDate_(ctx, start, end) {
-  const meals = mealsInRange_(ctx, start, end);
+  const meals = getStore_(ctx).mealsInRange(start, end);
   const byDate = {};
   meals.forEach((m) => {
     (byDate[m.date] = byDate[m.date] || []).push(m);
@@ -137,7 +137,7 @@ function macroChart_(ctx, start, end, range) {
 
 function lifeCharts_(ctx, start, end, goals, range) {
   const C = CONFIG.CHART_COLORS;
-  const daily = dailyInRange_(ctx, start, end);
+  const daily = getStore_(ctx).daysInRange(start, end);
   const defs = [
     { key: 'water', title: '飲水量 (ml)', color: C.primary, emoji: '💧', unit: 'ml' },
     { key: 'sleep', title: '睡眠 (小時)', color: C.second, emoji: '😴', unit: '小時' },

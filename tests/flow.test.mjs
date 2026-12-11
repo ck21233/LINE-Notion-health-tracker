@@ -209,3 +209,37 @@ test('Notion ID 解析', () => {
   assert.equal(n('2c1a0f3e-5b7d-4c9a-8e6f-1b2c3d4e5f60'), '2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60');
   assert.equal(n('https://www.notion.so/2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60'), '2c1a0f3e5b7d4c9a8e6f1b2c3d4e5f60');
 });
+
+test('撤銷紀錄只存欄位 key，不存 Notion 欄位名稱', () => {
+  const { send, app } = setup();
+  send('水 500');
+  send('備註 聚餐');
+  const stack = JSON.parse(app.props['undo:' + UID]);
+  assert.deepEqual(stack.map((a) => a.type), ['day', 'day']);
+  assert.deepEqual(stack[0].prev, { water: null });
+  assert.deepEqual(stack[1].prev, { note: '' });
+  assert.ok(!JSON.stringify(stack).includes('飲水量'));
+});
+
+test('舊格式的撤銷紀錄仍可還原', () => {
+  const { send, lastText, live, ids, notion, app } = setup();
+  send('水 800');
+  const day = live(ids.daily)[0];
+  // 升級前留下的撤銷紀錄：存 Notion 頁面 ID 與欄位名稱
+  app.props['undo:' + UID] = JSON.stringify([
+    { type: 'props', db: 'daily', page: day.id, changes: [{ field: '飲水量', prev: 300 }], label: '飲水 +500' },
+  ]);
+  assert.match(lastText(send('撤銷')), /已撤銷：飲水 \+500/);
+  assert.equal(notion.val(day, '飲水量'), 300);
+});
+
+test('撤銷備註會還原成原本的內容', () => {
+  const { send, live, ids, notion } = setup();
+  send('備註 聚餐');
+  send('備註 喝酒');
+  const day = live(ids.daily)[0];
+  send('撤銷');
+  assert.equal(notion.val(day, '備註'), '聚餐');
+  send('撤銷');
+  assert.equal(notion.val(day, '備註'), '');
+});
