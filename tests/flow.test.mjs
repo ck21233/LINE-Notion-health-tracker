@@ -652,3 +652,76 @@ test('數值檢查：改份量與目標', () => {
   assert.match(lastText(send('目標 體重 10')), /目標體重 10 kg 不合理/);
   assert.match(lastText(send('目標')), /熱量：2000 kcal/, '目標沒有被改');
 });
+
+// ---------------- 使用者名單一人一筆 ----------------
+
+const UID2 = 'Utestuser000000000000000000000002';
+const UID3 = 'Utestuser000000000000000000000003';
+
+test('舊格式 USERS 自動拆成一人一筆：第一人是管理員、備份保留', () => {
+  const { send, lastText, app, ids } = setup();
+  const legacy = JSON.parse(app.props.USERS);
+  legacy[UID2] = { name: '媽媽', daily: ids.daily, meal: ids.meal, food: ids.food, notionToken: 'mom-token' };
+  app.props.USERS = JSON.stringify(legacy);
+  const raw = app.props.USERS;
+
+  assert.match(lastText(send('說明')), /早餐 茶葉蛋/);
+  assert.equal(app.props.USERS, undefined);
+  assert.equal(app.props.USERS_BACKUP_20261208, raw);
+  const me = JSON.parse(app.props['user:' + UID]);
+  assert.equal(me.role, 'admin');
+  assert.equal(me.status, 'active');
+  assert.equal(me.name, '測試');
+  assert.equal(me.lastActiveAt, '2026-12-08');
+  const mom = JSON.parse(app.props['user:' + UID2]);
+  assert.equal(mom.role, 'member');
+  assert.equal(mom.notionToken, 'mom-token', '舊的 notionToken 繼續可以用');
+  assert.equal(app.run(`getUserCtx_('${UID2}').token`), 'mom-token');
+
+  // 再跑一次不會重複轉換
+  app.run('migrateLegacyUsers_()');
+  assert.deepEqual(Object.keys(app.props).filter((k) => k.startsWith('USERS')), ['USERS_BACKUP_20261208']);
+});
+
+test('轉換後又照舊文件在 USERS 加人：只補新的人，不覆蓋、不改管理員', () => {
+  const { send, app, ids } = setup();
+  send('說明');
+  app.props.USERS = JSON.stringify({
+    [UID]: { name: '改過的名字', daily: ids.daily, meal: ids.meal, food: ids.food },
+    [UID3]: { name: '阿明', daily: ids.daily, meal: ids.meal, food: ids.food },
+  });
+  app.run('migrateLegacyUsers_()');
+  assert.equal(JSON.parse(app.props['user:' + UID]).name, '測試');
+  assert.equal(JSON.parse(app.props['user:' + UID3]).role, 'member');
+  assert.ok(app.props.USERS_BACKUP_20261208_2, '同一天第二次備份換個名字，不蓋掉第一次的');
+  assert.equal(app.run('listUsers_().map((u) => u.id).join()'), [UID, UID3].join());
+});
+
+test('ADMIN_USER_IDS 裡的人一律是管理員；壞掉的 JSON 會回報錯誤', () => {
+  const { send, app, ids } = setup();
+  send('說明');
+  app.run(`saveUser_('${UID2}', { name: '媽媽', role: 'member', daily: '${ids.daily}', meal: '${ids.meal}', food: '${ids.food}' })`);
+  assert.equal(app.run(`isAdmin_('${UID2}')`), false);
+  app.props.ADMIN_USER_IDS = ` ${UID3}， ${UID2} `;
+  assert.equal(app.run(`isAdmin_('${UID2}')`), true);
+  assert.equal(app.run(`getUserCtx_('${UID2}').role`), 'admin');
+  assert.equal(app.run(`isAdmin_('${UID3}')`), false, '沒開通的人不算管理員');
+
+  app.props.USERS = '{ 壞掉';
+  assert.match(send('說明')[0].text, /USERS 不是正確的 JSON/);
+});
+
+test('最後使用日期：同一天只寫一次', () => {
+  const { send, app } = setup();
+  send('說明');
+  let writes = 0;
+  const orig = app.ctx.saveUser_;
+  app.ctx.saveUser_ = (...a) => { writes += 1; return orig(...a); };
+  send('說明');
+  send('今天');
+  assert.equal(writes, 0);
+  app.clock.now += 86400000;
+  send('說明');
+  assert.equal(writes, 1);
+  assert.equal(JSON.parse(app.props['user:' + UID]).lastActiveAt, '2026-12-09');
+});

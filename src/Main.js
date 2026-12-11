@@ -4,7 +4,7 @@
  * 注意：Apps Script 讀不到 HTTP header，所以無法驗證 LINE 的 X-Line-Signature。
  * 這裡用兩層保護取代：
  *   1. Webhook 網址加上 ?key=秘密字串（指令碼屬性 WEBHOOK_KEY），不對就忽略
- *   2. 只有寫在 USERS 裡的 LINE 使用者能讀寫 Notion
+ *   2. 只有已開通（指令碼屬性 user:<ID>）的 LINE 使用者能讀寫 Notion
  */
 
 function doPost(e) {
@@ -47,6 +47,8 @@ function handleEvent_(ev) {
       }
       return;
     }
+
+    touchUser_(userId, ctx.user);
 
     if (ev.type === 'follow') {
       lineReply_(ev.replyToken, [textMsg_('👋 歡迎' + (ctx.name ? '，' + ctx.name : '') + '！\n\n' + HELP_TEXT, defaultQuick_())]);

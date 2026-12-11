@@ -117,31 +117,24 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
    - **食物庫**：常吃的食物和營養值，Bot 找不到的新食物會自動存進來
    - **每日健康紀錄**：每天一頁，記錄體重、喝水、睡眠、運動，並自動加總當天的營養素
    - **飲食明細**：每吃一樣東西一筆，關聯到當天的每日紀錄
-4. 「執行紀錄」會印出一段 JSON，例如：
+4. 「執行紀錄」會印出要新增的指令碼屬性，例如：
 
-   ```json
-   {
-     "U換成LINE_User_ID": {
-       "name": "（名字）",
-       "daily": "....",
-       "meal": "....",
-       "food": "...."
-     }
-   }
+   ```
+   屬性：user:換成對方的LINE_User_ID
+   值：{"name":"（名字）","role":"member","status":"active","daily":"....","meal":"....","food":"...."}
    ```
 
 ### 5-2 登記使用者
 
-在指令碼屬性新增 `USERS`，值是上面那段 JSON，並修改兩個地方：
+在指令碼屬性新增上面那一筆，並修改三個地方：
 
-- `U換成LINE_User_ID` 換成你自己的 User ID（第 2 步第 6 點）
+- 屬性名稱的 `換成對方的LINE_User_ID` 換成你自己的 User ID（第 2 步第 6 點），例如 `user:U1234567890abcdef1234567890abcdef`
 - `name` 填你的名字
+- `role` 改成 `admin`（你是管理員）
 
-整段要放在同一行也沒關係，例如：
+另外新增指令碼屬性 `ADMIN_USER_IDS`，值也填你的 User ID。這裡列出的人永遠是管理員，萬一在 Bot 裡不小心把管理員都取消了，還能用它救回來。
 
-```json
-{"U1234567890abcdef1234567890abcdef": {"name": "小明", "daily": "....", "meal": "....", "food": "...."}}
-```
+> 舊版教學用的是一個 `USERS` 屬性（所有人寫在同一段 JSON）。照舊方式填也可以，Bot 第一次收到訊息時會自動拆成一人一筆，原本的內容改名成 `USERS_BACKUP_<日期>` 保留，第一個人會成為管理員。
 
 完成後可以刪掉 `SETUP_PARENT_PAGE`。要讓家人朋友一起用，請看 [SHARING.md](SHARING.md)。
 
@@ -201,10 +194,10 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 | 狀況 | 解法 |
 |---|---|
 | Bot 完全沒反應 | Webhook URL 的 `?key=` 跟 `WEBHOOK_KEY` 不一樣；或忘了開「Use webhook」；或改程式後沒有部署新版本。到 Apps Script 左側「執行作業」看有沒有 `doPost` 的紀錄和錯誤 |
-| 回覆「還沒幫你開通」 | 把它回覆的 User ID 加進 `USERS` |
+| 回覆「還沒幫你開通」 | 用它回覆的 User ID 新增指令碼屬性 `user:<User ID>` |
 | 「Could not find database」 | Notion 頁面沒有在「連線」加入 integration，或 ID 貼錯 |
 | 「xxx is not a property that exists」 | 欄位名稱對不上，執行 `setupCheck` 看是哪個欄位，修改 `Config.js` |
-| `USERS 不是正確的 JSON` | 通常是少了或多了逗號、引號用到全形 `“ ”`，貼到 <https://jsonlint.com/> 檢查 |
+| `user:… 不是正確的 JSON`、`USERS 不是正確的 JSON` | 通常是少了或多了逗號、引號用到全形 `“ ”`，貼到 <https://jsonlint.com/> 檢查 |
 | 圖表在 LINE 顯示不出來 | 把 `Config.js` 的 `DRIVE_IMAGE_URL` 改成 `https://drive.google.com/uc?export=view&id={id}` 再試；Google Workspace（公司／學校）帳號可能禁止「知道連結的人可檢視」，請改用個人 Gmail 帳號部署 |
 | 回覆很慢 | Apps Script 冷啟動需要幾秒，加上每筆紀錄要呼叫 Notion 3～5 次，2～6 秒內回覆是正常的 |
 
@@ -212,7 +205,7 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 
 ## 附錄：沿用現有的資料庫
 
-如果你已經有自己的資料庫，可以跳過第 5-1 步，直接把三個資料庫的網址填進 `USERS`。
+如果你已經有自己的資料庫，可以跳過第 5-1 步，直接把三個資料庫的網址填進 `user:<你的 User ID>` 的 `daily`、`meal`、`food`。
 
 ### 取得資料庫網址
 

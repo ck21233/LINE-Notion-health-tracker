@@ -12,7 +12,7 @@ const TEST_TEXT = '今天';
 
 function testMessage() {
   const uid = Object.keys(getUsers_())[0];
-  if (!uid) throw new Error('指令碼屬性 USERS 還沒有任何使用者');
+  if (!uid) throw new Error('還沒有任何使用者（指令碼屬性 user:<LINE User ID>，或舊格式的 USERS）');
   const out = handleText_(getUserCtx_(uid), TEST_TEXT);
   console.log(JSON.stringify(out, null, 2));
 }
@@ -20,9 +20,11 @@ function testMessage() {
 function setupCheck() {
   const props = getProps_();
   const out = ['=== 指令碼屬性 ==='];
-  ['LINE_CHANNEL_ACCESS_TOKEN', 'NOTION_TOKEN', 'WEBHOOK_KEY', 'USERS'].forEach((k) => {
+  ['LINE_CHANNEL_ACCESS_TOKEN', 'NOTION_TOKEN', 'WEBHOOK_KEY'].forEach((k) => {
     out.push((props.getProperty(k) ? '✅ ' : '❌ ') + k);
   });
+  const fixed = fixedAdminIds_();
+  if (fixed.length) out.push('ℹ️ ADMIN_USER_IDS：' + fixed.length + ' 位固定管理員');
 
   out.push('', '=== LINE ===');
   try {
@@ -37,10 +39,15 @@ function setupCheck() {
     out.push('❌ ' + e.message);
   }
 
-  const users = getUsers_();
-  if (!Object.keys(users).length) out.push('', '❌ USERS 是空的，請參考 docs/SETUP.md 填寫');
+  const users = getUsers_(); // 舊格式 USERS 會在這裡自動轉成一人一筆
+  if (!Object.keys(users).length) out.push('', '❌ 還沒有任何使用者，請參考 docs/SETUP.md 填寫');
+  const admins = Object.keys(users).filter((uid) => isAdmin_(uid, users[uid]));
+  if (Object.keys(users).length && !admins.length) out.push('', '⚠️ 沒有任何管理員：把自己的 User ID 填進指令碼屬性 ADMIN_USER_IDS');
   Object.keys(users).forEach((uid) => {
-    out.push('', '=== 使用者「' + (users[uid].name || '') + '」' + uid + ' ===');
+    const u = users[uid];
+    out.push('', '=== 使用者「' + (u.name || '') + '」' + uid + ' ===');
+    out.push((isAdmin_(uid, u) ? '👑 管理員' : '👤 一般使用者') + '　' + (u.status === 'paused' ? '⏸ 暫停中' : '✅ 使用中') +
+      (u.lastActiveAt ? '　最後使用：' + u.lastActiveAt : ''));
     let ctx;
     try {
       ctx = getUserCtx_(uid);
@@ -114,9 +121,9 @@ function setupAddMissingColumns() {
  * 幫新使用者建立三個資料庫（含關聯與加總）。
  * 步驟：
  *   1. 請對方在自己的 Notion 建一個空白頁面，並在「⋯ → 連線」加入 integration
- *      （如果是對方自己的 Notion，請他建立自己的 integration，把 token 給你放進 USERS 的 notionToken）
+ *      （如果是對方自己的 Notion，請他建立自己的 integration，把 token 給你放進設定的 notionToken）
  *   2. 把該頁面網址填進指令碼屬性 SETUP_PARENT_PAGE（若用對方的 token，再填 SETUP_NOTION_TOKEN）
- *   3. 執行這個函式，執行紀錄會印出要貼進 USERS 的內容
+ *   3. 執行這個函式，執行紀錄會印出要新增的指令碼屬性 user:<ID>
  */
 function setupCreateDatabases() {
   const props = getProps_();
@@ -171,9 +178,10 @@ function setupCreateDatabases() {
   });
   notionFetch_(token, 'patch', '/databases/' + daily.id, { properties: rollups });
 
-  const entry = { name: '（名字）', daily: daily.id, meal: meal.id, food: food.id };
+  const entry = { name: '（名字）', role: 'member', status: 'active', daily: daily.id, meal: meal.id, food: food.id };
   if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';
-  console.log('✅ 三個資料庫都建好了！把下面這段加進指令碼屬性 USERS（key 換成使用者的 LINE User ID，name 填名字）：\n\n' +
-    JSON.stringify({ 'U換成LINE_User_ID': entry }, null, 2) +
-    '\n\n完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
+  console.log('✅ 三個資料庫都建好了！新增一個指令碼屬性：\n' +
+    '  屬性：user:換成對方的LINE_User_ID\n' +
+    '  值：' + JSON.stringify(entry) +
+    '\n\n（name 換成名字）完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
 }

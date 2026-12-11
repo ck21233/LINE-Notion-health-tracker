@@ -16,32 +16,21 @@ LINE 的回覆訊息不計費，Notion API 和 Apps Script 也免費，所以多
 1. 請對方用 LINE 加你的 Bot 好友，Bot 會回覆他的 User ID（`U` 開頭），請他傳給你
 2. 在你的 Notion 新增一個頁面，例如「媽媽的健康紀錄」，並在「⋯ → 連線」加入你的 integration
 3. Apps Script → 專案設定 → 指令碼屬性，新增 `SETUP_PARENT_PAGE` = 這個頁面的網址
-4. 編輯器選 `setupCreateDatabases` → 執行。執行紀錄會印出一段 JSON，例如：
+4. 編輯器選 `setupCreateDatabases` → 執行。執行紀錄會印出要新增的指令碼屬性，例如：
 
-   ```json
-   {
-     "U換成LINE_User_ID": {
-       "name": "（名字）",
-       "daily": "....",
-       "meal": "....",
-       "food": "...."
-     }
-   }
+   ```
+   屬性：user:換成對方的LINE_User_ID
+   值：{"name":"（名字）","role":"member","status":"active","daily":"....","meal":"....","food":"...."}
    ```
 
-5. 把這段合併進 `USERS`（注意 JSON 的逗號），把 key 換成對方的 User ID，`name` 填名字：
-
-   ```json
-   {
-     "U你的ID": {"name": "我", "daily": "...", "meal": "...", "food": "..."},
-     "U媽媽的ID": {"name": "媽媽", "daily": "...", "meal": "...", "food": "..."}
-   }
-   ```
+5. 照著新增這個指令碼屬性：屬性名稱換成 `user:` 加對方的 User ID，`name` 填名字。一人一筆，不用和別人的設定合併
 
 6. 刪掉 `SETUP_PARENT_PAGE`。對方傳「說明」就可以開始用了
 7. 想讓對方也能在 Notion 看自己的資料：把那個頁面「分享」給對方的 Notion 帳號
 
 > 想讓全家共用同一個「食物庫」？把每個人的 `food` 都填同一個食物庫 ID 即可。
+>
+> 還在用舊的 `USERS`（所有人寫在同一段 JSON）也沒關係，Bot 會自動拆成一人一筆，原本的內容改名成 `USERS_BACKUP_<日期>` 保留。
 
 ## B. 共用你的 Bot，資料放對方自己的 Notion
 
@@ -49,10 +38,10 @@ LINE 的回覆訊息不計費，Notion API 和 Apps Script 也免費，所以多
 2. 如果對方還沒有資料庫：
    - 請他建一個空白頁面並加入他的 integration，把頁面網址給你
    - 你暫時新增指令碼屬性 `SETUP_PARENT_PAGE`（他的頁面網址）和 `SETUP_NOTION_TOKEN`（他的 token），執行 `setupCreateDatabases`
-3. 在 `USERS` 裡幫他加一組，並多填 `notionToken`：
+3. 新增指令碼屬性 `user:朋友的User ID`，並多填 `notionToken`：
 
    ```json
-   "U朋友的ID": {"name": "阿明", "daily": "...", "meal": "...", "food": "...", "notionToken": "ntn_他的token"}
+   {"name": "阿明", "role": "member", "status": "active", "daily": "...", "meal": "...", "food": "...", "notionToken": "ntn_他的token"}
    ```
 
 4. 刪掉 `SETUP_PARENT_PAGE`、`SETUP_NOTION_TOKEN`
@@ -63,7 +52,7 @@ LINE 的回覆訊息不計費，Notion API 和 Apps Script 也免費，所以多
 
 ## 安全提醒
 
-- 只有寫在 `USERS` 裡的人能讀寫 Notion；陌生人加 Bot 好友只會收到「尚未開通」和他自己的 ID
+- 只有已開通（有 `user:<User ID>` 指令碼屬性）的人能讀寫 Notion；陌生人加 Bot 好友只會收到「尚未開通」和他自己的 ID
 - Apps Script 無法驗證 LINE 的簽章，所以改用 Webhook 網址上的 `?key=` 擋掉偽造的請求。**不要把含 key 的 Webhook 網址貼到公開的地方**
 - 圖表圖片存在你的 Google Drive，設定成「知道連結的人可檢視」（LINE 才抓得到），網址是隨機的，3 天後自動刪除
-- 要移除某人：從 `USERS` 刪掉他那一組即可
+- 要移除某人：刪掉他的 `user:<User ID>` 指令碼屬性即可

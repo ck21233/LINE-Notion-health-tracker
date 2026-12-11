@@ -173,6 +173,7 @@ export function loadApp({ notion, now }) {
         getProperty: (k) => (k in props ? props[k] : null),
         setProperty: (k, v) => (props[k] = String(v)),
         deleteProperty: (k) => delete props[k],
+        getKeys: () => Object.keys(props),
       }),
     },
     CacheService: {
