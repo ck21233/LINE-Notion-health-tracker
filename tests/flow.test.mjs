@@ -141,7 +141,7 @@ test('今日小結與目標', () => {
   const t = lastText(send('今天'));
   assert.match(t, /12\/8（二）/);
   assert.match(t, /熱量 193 \/ 1800 kcal/);
-  assert.match(t, /早餐（193 kcal）：鮪魚飯糰/);
+  assert.match(t, /早餐（193 kcal）：①鮪魚飯糰/);
   assert.match(t, /體重 107.1 kg/);
   assert.match(t, /還可以吃 1607 kcal/);
   assert.match(lastText(send('目標')), /熱量：1800 kcal/);
@@ -374,4 +374,192 @@ test('看指定日期的小結', () => {
   assert.match(lastText(send('12/6')), /12\/6（日） 健康小結[\s\S]*早餐（193 kcal）/);
   assert.match(lastText(send('前天')), /12\/6（日） 健康小結/);
   assert.match(lastText(send('2026/10/1')), /10\/1（四） 健康小結/);
+});
+
+// ---------------- 修改與刪除 ----------------
+
+function setupEdit() {
+  const s = setup();
+  const post = (data) => {
+    s.app.lineCalls.length = 0;
+    s.app.run(`doPost(${JSON.stringify({
+      parameter: { key: 'secret' },
+      postData: { contents: JSON.stringify({ events: [{ type: 'postback', webhookEventId: Math.random().toString(), replyToken: 'rt', source: { type: 'user', userId: UID }, postback: { data: typeof data === 'string' ? data : JSON.stringify(data) } }] }) },
+    })})`);
+    return s.app.lineCalls.find((c) => c.url.endsWith('/message/reply')).body.messages;
+  };
+  const meals = () => s.live(s.ids.meal);
+  const byName = (prefix) => meals().find((p) => s.notion.val(p, '吃了啥?').startsWith(prefix));
+  const quickOf = (msgs) => msgs[msgs.length - 1].quickReply.items.map((i) => i.action);
+  return Object.assign(s, { post, meals, byName, quickOf });
+}
+
+test('修改列表：卡片模式（預設）', () => {
+  const { send, quickOf, byName } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  send('午餐 大蒜雞胸肉 x2');
+  send('水 500');
+  const msgs = send('修改');
+  const flex = msgs[msgs.length - 1];
+  assert.equal(flex.type, 'flex');
+  assert.match(flex.altText, /12\/8 的紀錄，共 2 筆飲食/);
+  const body = flex.contents.body.contents;
+  const rows = body.filter((b) => b.type === 'box');
+  assert.equal(rows.length, 3, '2 筆飲食＋1 行身體數據');
+  assert.match(rows[0].contents[0].text, /① 🍳 早餐 鮪魚飯糰/);
+  assert.deepEqual(JSON.parse(rows[0].action.data), { type: 'mealMenu', id: byName('鮪魚飯糰').id });
+  assert.match(rows[2].contents[0].text, /飲水 500 ml/);
+  assert.deepEqual(JSON.parse(flex.contents.footer.contents[0].action.data), { type: 'editList', date: '2026-12-08', mode: 'text' });
+  assert.ok(quickOf(msgs).length > 0, 'Quick Reply 放在最後一則');
+});
+
+test('修改列表：文字模式與個人預設', () => {
+  const { send, post, lastText, quickOf } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  let msgs = post({ type: 'editList', date: '2026-12-08', mode: 'text' });
+  assert.match(lastText(msgs), /1\. 🍳 早餐 鮪魚飯糰 193 kcal/);
+  const labels = quickOf(msgs).map((a) => a.label);
+  assert.deepEqual(labels, ['✏️ 1 鮪魚飯糰', '⚖️ 身體數據', '🗂 卡片模式']);
+  assert.equal(quickOf(msgs)[0].type, 'postback');
+
+  assert.match(lastText(send('列表 文字')), /預設用文字模式/);
+  msgs = send('修改');
+  assert.equal(msgs[msgs.length - 1].type, 'text');
+  send('列表 卡片');
+  msgs = send('修改');
+  assert.equal(msgs[msgs.length - 1].type, 'flex');
+});
+
+test('文字模式超過 11 筆：Quick Reply 不超過 13 個', () => {
+  const { send, post, lastText, quickOf } = setupEdit();
+  send(Array.from({ length: 13 }, () => '早餐 鮪魚飯糰').join('\n'));
+  const msgs = post({ type: 'editList', date: '2026-12-08', mode: 'text' });
+  assert.equal(quickOf(msgs).length, 13);
+  assert.match(lastText(msgs), /13\. 🍳 早餐 鮪魚飯糰/);
+  assert.match(lastText(msgs), /按鈕只列前 11 筆/);
+});
+
+test('刪除 2：依最近一次列表的編號，可以撤銷', () => {
+  const { send, lastText, meals, byName } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  send('午餐 大蒜雞胸肉');
+  send('修改');
+  assert.match(lastText(send('刪除 2')), /已刪除：午餐 大蒜雞胸肉/);
+  assert.equal(meals().length, 1);
+  assert.match(lastText(send('刪除 2')), /已經刪除了/);
+  assert.match(lastText(send('撤銷')), /已撤銷：刪除 午餐 大蒜雞胸肉（已復原）/);
+  assert.ok(byName('大蒜雞胸肉'));
+  assert.match(lastText(send('刪除 9')), /列表只有 2 筆/);
+});
+
+test('看完小結可以直接用編號；小結有「修改紀錄」按鈕', () => {
+  const { send, lastText, meals, quickOf } = setupEdit();
+  send('晚餐 鮪魚飯糰');
+  send('早餐 大蒜雞胸肉');
+  const msgs = send('今天');
+  assert.match(lastText(msgs), /早餐（223.8 kcal）：①大蒜雞胸肉/);
+  assert.match(lastText(msgs), /晚餐（193 kcal）：②鮪魚飯糰/);
+  assert.deepEqual(JSON.parse(quickOf(msgs)[0].data), { type: 'editList', date: '2026-12-08' });
+  send('刪除 1');
+  assert.deepEqual(meals().map((p) => p.properties['吃了啥?'].title[0].plain_text), ['鮪魚飯糰']);
+});
+
+test('列表過期：重新顯示今天的列表，不會誤刪', () => {
+  const { send, lastText, meals, app } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  send('修改');
+  app.clock.now += 31 * 60000;
+  const msgs = send('刪除 1');
+  assert.match(msgs[0].text, /列表已超過 30 分鐘/);
+  assert.equal(msgs[msgs.length - 1].type, 'flex');
+  assert.equal(meals().length, 1);
+});
+
+test('改份量：舊紀錄從名稱解析份量；有「份量」欄位就寫入', () => {
+  const { send, lastText, byName, notion, ids, app } = setupEdit();
+  send('午餐 大蒜雞胸肉 x2');
+  send('修改');
+  let t = lastText(send('改 1 x1'));
+  assert.match(t, /大蒜雞胸肉 ×2 → 大蒜雞胸肉/);
+  assert.match(t, /今日累計\n🔥 223.8 /);
+  let p = byName('大蒜雞胸肉');
+  assert.equal(notion.val(p, '吃了啥?'), '大蒜雞胸肉');
+  assert.equal(notion.val(p, '熱量 (kcal)'), 223.8);
+  send('撤銷');
+  assert.equal(notion.val(p, '吃了啥?'), '大蒜雞胸肉 ×2');
+  assert.equal(notion.val(p, '熱量 (kcal)'), 447.6);
+  assert.match(lastText(send('改 1 x0')), /份量要大於 0/);
+
+  // 加上「份量」欄位後，新紀錄會寫入份量
+  notion.handle('get', '/databases/' + ids.meal).properties['份量'] = { type: 'number' };
+  delete app.cache['schema_' + ids.meal];
+  send('早餐 鮪魚飯糰 x2');
+  p = byName('鮪魚飯糰');
+  assert.equal(notion.val(p, '份量'), 2);
+  send('修改');
+  send('改 1 半份');
+  assert.equal(notion.val(p, '份量'), 0.5);
+  assert.equal(notion.val(p, '熱量 (kcal)'), 96.5);
+  assert.equal(notion.val(p, '吃了啥?'), '鮪魚飯糰 ×0.5');
+});
+
+test('改餐別、改日期（關聯一起改），都可以撤銷', () => {
+  const { send, lastText, byName, notion, live, ids } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  send('修改');
+  assert.match(lastText(send('改 1 晚餐')), /早餐 → 晚餐/);
+  const p = byName('鮪魚飯糰');
+  assert.deepEqual(notion.val(p, '餐別'), { name: '晚餐' });
+  send('撤銷');
+  assert.deepEqual(notion.val(p, '餐別'), { name: '早餐' });
+
+  assert.match(lastText(send('改 1 昨天')), /12\/8（二） → 12\/7（一）/);
+  assert.equal(notion.val(p, '日期'), '2026-12-07');
+  const d7 = live(ids.daily).find((x) => notion.val(x, '日期') === '2026-12-07');
+  assert.deepEqual(notion.val(p, '每日記錄'), [{ id: d7.id }]);
+  send('撤銷');
+  const d8 = live(ids.daily).find((x) => notion.val(x, '日期') === '2026-12-08');
+  assert.equal(notion.val(p, '日期'), '2026-12-08');
+  assert.deepEqual(notion.val(p, '每日記錄'), [{ id: d8.id }]);
+  assert.match(lastText(send('改 1 12/9')), /不能記未來/);
+});
+
+test('按鈕：編輯選單、刪除、改份量；不是自己的紀錄不能改', () => {
+  const { send, post, lastText, quickOf, byName, notion, live, ids } = setupEdit();
+  send('早餐 鮪魚飯糰');
+  const id = byName('鮪魚飯糰').id;
+  const msgs = post({ type: 'mealMenu', id });
+  assert.match(lastText(msgs), /✏️ 鮪魚飯糰/);
+  const labels = quickOf(msgs).map((a) => a.label);
+  assert.deepEqual(labels, ['🗑 刪除', '×0.5', '×1.5', '×2', '🍱改午餐', '🍲改晚餐', '🍪改點心', '🌙改宵夜', '📅 改到前一天']);
+  assert.ok(quickOf(msgs).every((a) => a.data.length <= 300));
+
+  post({ type: 'mealSet', id, mult: 2 });
+  assert.equal(notion.val(byName('鮪魚飯糰'), '熱量 (kcal)'), 386);
+  post({ type: 'mealSet', id, toDate: '2026-12-07' });
+  assert.equal(notion.val(byName('鮪魚飯糰'), '日期'), '2026-12-07');
+  assert.match(lastText(post({ type: 'mealDelete', id })), /已刪除：12\/7 早餐 鮪魚飯糰 ×2/);
+
+  const foodId = live(ids.food)[0].id;
+  assert.match(lastText(post({ type: 'mealMenu', id: foodId })), /找不到這筆紀錄/);
+  assert.match(lastText(post('不是 JSON')), /按鈕已經失效/);
+  assert.match(lastText(post({ type: 'setGoals', goals: { kcal: 1 } })), /按鈕已經失效/);
+});
+
+test('身體數據：清除與撤銷；選單只列有值的項目', () => {
+  const { send, post, lastText, quickOf, live, ids, notion } = setupEdit();
+  send('體重 65');
+  send('水 500');
+  const msgs = post({ type: 'dayMenu', date: '2026-12-08' });
+  assert.match(lastText(msgs), /體重 65 kg/);
+  assert.deepEqual(quickOf(msgs).map((a) => a.label), ['🧹 清除體重', '🧹 清除飲水', '✏️ 回到列表']);
+
+  assert.match(lastText(send('清除 體重')), /已清除今天的體重（原本是 65 kg）/);
+  const day = live(ids.daily)[0];
+  assert.equal(notion.val(day, '體重'), null);
+  send('撤銷');
+  assert.equal(notion.val(day, '體重'), 65);
+  assert.match(lastText(send('昨天 清除 睡眠')), /12\/7（一）本來就沒有記錄睡眠/);
+  post({ type: 'clearMetric', key: 'water', date: '2026-12-08' });
+  assert.equal(notion.val(day, '飲水量'), null);
 });

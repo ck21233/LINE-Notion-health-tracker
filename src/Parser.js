@@ -45,7 +45,7 @@ function canonicalMeal_(word) {
 }
 
 /** 可以加日期前綴的指令（記錄類） */
-const DATED_TYPES_ = ['meal', 'askMeal', 'metrics', 'note'];
+const DATED_TYPES_ = ['meal', 'askMeal', 'metrics', 'note', 'clearMetric'];
 
 /**
  * 解析整則訊息（可多行，一行一筆）。
@@ -138,6 +138,10 @@ function parseCommand_(t) {
   if (/^(取消確認|不要|算了|no)$/i.test(t)) return { type: 'cancelConfirm' };
   if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo', word: t };
   if (/^(我的id|id|whoami)$/i.test(t)) return { type: 'whoami' };
+
+  const edit = parseEdit_(t);
+  if (edit) return edit;
+
   if (/^(圖表|圖|chart)$/i.test(t)) return { type: 'chartMenu' };
 
   const chart = parseChart_(t);
@@ -180,6 +184,54 @@ function parseCommand_(t) {
   const food = parseFoodBody_(t);
   if (food.name) return { type: 'askMeal', food, raw: t };
   return { type: 'unknown', text: t };
+}
+
+/**
+ * 修改與刪除的文字指令：
+ *   修改、修改 昨天、修改 12/9      顯示那天的列表
+ *   改 2（修改 2）                   第 2 筆可以怎麼改
+ *   改 2 x1.5／改 2 晚餐／改 2 昨天   改份量／餐別／日期
+ *   刪除 2                          刪除第 2 筆
+ *   清除 體重（可加日期前綴）          清空那天的某一項身體數據
+ *   列表 文字／列表 卡片              修改列表的預設模式
+ */
+function parseEdit_(t) {
+  let m = t.match(/^(?:修改|改)\s*(\d+)(?:\s+(.+))?$/);
+  if (m) {
+    const n = parseInt(m[1], 10);
+    if (!m[2]) return { type: 'mealMenu', n: n };
+    const how = m[2].trim();
+    let x;
+    if ((x = how.match(new RegExp('^[x×*](' + NUM_ + ')$', 'i'))) || (x = how.match(new RegExp('^(' + NUM_ + ')份$')))) {
+      return { type: 'mealSet', n: n, mult: parseFloat(x[1]) };
+    }
+    if (how === '半份') return { type: 'mealSet', n: n, mult: 0.5 };
+    const meal = canonicalMeal_(how);
+    if (meal) return { type: 'mealSet', n: n, meal: meal };
+    const dp = parseDatePrefix_(how);
+    if (dp && !dp.rest) return { type: 'mealSet', n: n, toDateRef: dp.ref };
+    return { type: 'error', message: '看不懂要怎麼改，例如：改 ' + n + ' x1.5、改 ' + n + ' 晚餐、改 ' + n + ' 昨天' };
+  }
+  m = t.match(/^修改(?:\s*(.+))?$/);
+  if (m) {
+    if (!m[1]) return { type: 'editList' };
+    const dp = parseDatePrefix_(m[1].trim());
+    if (dp && !dp.rest) return { type: 'editList', dateRef: dp.ref };
+    return { type: 'error', message: '要修改哪一天？例如：修改、修改 昨天、修改 12/9' };
+  }
+  m = t.match(/^(?:刪除|刪)\s*(\d+)$/);
+  if (m) return { type: 'mealDelete', n: parseInt(m[1], 10) };
+  m = t.match(/^清除\s*(.+)$/);
+  if (m) {
+    const word = m[1].trim();
+    if (word === '備註') return { type: 'clearMetric', key: 'note' };
+    const metric = findByAlias_(CONFIG.METRICS, word);
+    if (metric) return { type: 'clearMetric', key: metric.key };
+    return { type: 'error', message: '可以清除的有：體重、體脂、飲水、睡眠、運動、備註，例如：清除 體重' };
+  }
+  m = t.match(/^列表\s*(文字|卡片)(?:模式)?$/);
+  if (m) return { type: 'listMode', mode: m[1] === '文字' ? 'text' : 'card' };
+  return null;
 }
 
 const CHART_KINDS_ = {

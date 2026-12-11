@@ -19,6 +19,8 @@ function notionStore_(ctx) {
 
     // ---------- 飲食明細 ----------
     createMeal: (m) => createMealOnDay_(ctx, m),
+    getMeal: (id) => getMeal_(ctx, id),
+    updateMeal: (id, patch) => updateMeal_(ctx, id, patch),
     mealsInRange: (start, end) => mealsInRange_(ctx, start, end),
     archiveMeal: (id, archived) => notionArchivePage_(ctx, id, archived),
 
@@ -206,6 +208,7 @@ function createMeal_(ctx, m) {
   setProp_(schema, props, CONFIG.MEAL.date, m.date);
   setProp_(schema, props, CONFIG.MEAL.meal, m.meal);
   setProp_(schema, props, CONFIG.MEAL.method, m.method);
+  if (m.multiplier != null) setProp_(schema, props, CONFIG.MEAL.multiplier, m.multiplier);
   if (m.note) setProp_(schema, props, CONFIG.MEAL.note, m.note);
   if (m.dailyId) setProp_(schema, props, CONFIG.MEAL.relation, [m.dailyId]);
   CONFIG.NUTRIENTS.forEach((x) => {
@@ -228,19 +231,81 @@ function createMealOnDay_(ctx, m) {
   }
 }
 
+/**
+ * 份量：優先讀「份量」欄位；舊紀錄沒有這個欄位時，從名稱後綴「×N」解析，解析不到就是 1。
+ * baseName 是去掉「×N」的食物名稱。
+ */
 function toMeal_(page, schema) {
   const n = {};
   CONFIG.NUTRIENTS.forEach((x) => {
     const v = readProp_(page, x.meal);
     if (typeof v === 'number') n[x.key] = v;
   });
+  const name = readProp_(page, schema.title) || '';
+  let multiplier = readProp_(page, CONFIG.MEAL.multiplier);
+  let baseName = name;
+  const sm = name.match(/^(.*?)\s*×(\d+(?:\.\d+)?)$/);
+  if (sm) {
+    baseName = sm[1];
+    if (typeof multiplier !== 'number') multiplier = parseFloat(sm[2]);
+  }
+  if (!(multiplier > 0)) multiplier = 1;
   return {
     id: page.id,
     date: readProp_(page, CONFIG.MEAL.date),
     meal: readProp_(page, CONFIG.MEAL.meal),
-    name: readProp_(page, schema.title) || '',
+    name: name,
+    baseName: baseName,
+    multiplier: multiplier,
     nutrients: n,
   };
+}
+
+/** 讀一筆飲食；不是這個人的飲食明細（或找不到）回傳 null。已刪除的會帶 archived: true */
+function getMeal_(ctx, id) {
+  let page;
+  try {
+    page = notionGetPage_(ctx, id);
+  } catch (err) {
+    return null;
+  }
+  const parent = page.parent && page.parent.database_id;
+  if (!parent || normalizeNotionId_(parent) !== ctx.mealDb) return null;
+  const m = toMeal_(page, getSchema_(ctx, ctx.mealDb));
+  m.archived = !!(page.archived || page.in_trash);
+  return m;
+}
+
+/**
+ * 修改一筆飲食。patch 可以有 name、meal、date、multiplier、nutrients（只改有給的營養素）。
+ * 改日期時，「每日記錄」關聯也會一起改到新的那一天，Notion 的每日加總才會算對。
+ */
+function updateMeal_(ctx, id, patch) {
+  const schema = getSchema_(ctx, ctx.mealDb);
+  const props = {};
+  if (patch.name != null) props[schema.title] = buildPropValue_('title', patch.name);
+  if (patch.meal != null) setProp_(schema, props, CONFIG.MEAL.meal, patch.meal);
+  if (patch.multiplier != null) setProp_(schema, props, CONFIG.MEAL.multiplier, patch.multiplier);
+  if (patch.nutrients) {
+    CONFIG.NUTRIENTS.forEach((x) => {
+      if (x.key in patch.nutrients) setProp_(schema, props, x.meal, patch.nutrients[x.key]);
+    });
+  }
+  if (patch.date) {
+    setProp_(schema, props, CONFIG.MEAL.date, patch.date);
+    const relation = resolveProp_(schema, CONFIG.MEAL.relation);
+    if (relation) props[relation] = buildPropValue_('relation', [getDailyId_(ctx, patch.date, true)]);
+  }
+  try {
+    notionUpdatePage_(ctx, id, props);
+  } catch (err) {
+    if (!patch.date) throw err;
+    // 快取裡的每日頁面可能已被刪掉，重新找一次
+    forgetDailyId_(ctx, patch.date);
+    const relation = resolveProp_(schema, CONFIG.MEAL.relation);
+    props[relation] = buildPropValue_('relation', [getDailyId_(ctx, patch.date, true)]);
+    notionUpdatePage_(ctx, id, props);
+  }
 }
 
 function mealsInRange_(ctx, start, end) {

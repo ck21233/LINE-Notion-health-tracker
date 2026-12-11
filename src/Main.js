@@ -52,6 +52,10 @@ function handleEvent_(ev) {
       lineReply_(ev.replyToken, [textMsg_('👋 歡迎' + (ctx.name ? '，' + ctx.name : '') + '！\n\n' + HELP_TEXT, defaultQuick_())]);
       return;
     }
+    if (ev.type === 'postback') {
+      lineReply_(ev.replyToken, handlePostback_(ctx, ev.postback && ev.postback.data));
+      return;
+    }
     if (ev.type === 'message' && ev.message.type === 'text') {
       lineReply_(ev.replyToken, handleText_(ctx, ev.message.text));
       return;

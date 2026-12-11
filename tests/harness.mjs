@@ -66,7 +66,7 @@ export function makeFakeNotion() {
   function createPage(dbId, props) {
     const db = dbs[bare(dbId)];
     if (!db) throw { code: 404, message: 'Could not find database' };
-    const page = { id: newId(), dbId: bare(dbId), archived: false, properties: {} };
+    const page = { id: newId(), dbId: bare(dbId), parent: { type: 'database_id', database_id: db.id }, archived: false, properties: {} };
     Object.entries(db.properties).forEach(([name, def]) => {
       page.properties[name] = { type: def.type, [def.type]: def.type === 'title' || def.type === 'rich_text' || def.type === 'relation' ? [] : null };
     });

@@ -169,3 +169,30 @@ test('日期前綴：多行沿用', () => {
   // 日期不會沿用到非記錄類指令
   assert.equal(parse('昨天 水 500\n今日小結')[1].dateRef, undefined);
 });
+
+test('修改與刪除的文字指令', () => {
+  assert.deepEqual(one('修改'), { type: 'editList' });
+  assert.deepEqual(one('修改 昨天'), { type: 'editList', dateRef: { offset: -1 } });
+  assert.deepEqual(one('修改 12/9').dateRef, { year: null, month: 12, day: 9 });
+  assert.equal(one('修改 什麼').type, 'error');
+  assert.deepEqual(one('改 2'), { type: 'mealMenu', n: 2 });
+  assert.deepEqual(one('修改 2'), { type: 'mealMenu', n: 2 });
+  assert.deepEqual(one('改 2 x1.5'), { type: 'mealSet', n: 2, mult: 1.5 });
+  assert.deepEqual(one('改2 ×2'), { type: 'mealSet', n: 2, mult: 2 });
+  assert.deepEqual(one('改 2 3份'), { type: 'mealSet', n: 2, mult: 3 });
+  assert.deepEqual(one('改 2 半份'), { type: 'mealSet', n: 2, mult: 0.5 });
+  assert.deepEqual(one('改 2 晚餐'), { type: 'mealSet', n: 2, meal: '晚餐' });
+  assert.deepEqual(one('改 2 中餐'), { type: 'mealSet', n: 2, meal: '午餐' });
+  assert.deepEqual(one('改 2 昨天'), { type: 'mealSet', n: 2, toDateRef: { offset: -1 } });
+  assert.deepEqual(one('改 2 12/9').toDateRef, { year: null, month: 12, day: 9 });
+  assert.equal(one('改 2 隨便').type, 'error');
+  assert.deepEqual(one('刪除 3'), { type: 'mealDelete', n: 3 });
+  assert.equal(one('刪除上一筆').type, 'undo', '原本的撤銷別名不受影響');
+  assert.deepEqual(one('清除 體重'), { type: 'clearMetric', key: 'weight' });
+  assert.deepEqual(one('清除 水'), { type: 'clearMetric', key: 'water' });
+  assert.deepEqual(one('清除 備註'), { type: 'clearMetric', key: 'note' });
+  assert.deepEqual(one('昨天 清除 睡眠'), { type: 'clearMetric', key: 'sleep', dateRef: { offset: -1 }, dateText: '昨天' });
+  assert.equal(one('清除 什麼').type, 'error');
+  assert.deepEqual(one('列表 文字'), { type: 'listMode', mode: 'text' });
+  assert.deepEqual(one('列表卡片模式'), { type: 'listMode', mode: 'card' });
+});

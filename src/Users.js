@@ -114,3 +114,31 @@ function takePending_(userId) {
 function clearPending_(userId) {
   CacheService.getScriptCache().remove('confirm:' + userId);
 }
+
+/** 個人偏好，例如 { listMode: 'text' } */
+function getPrefs_(userId) {
+  const raw = getProps_().getProperty('prefs:' + userId);
+  return raw ? JSON.parse(raw) : {};
+}
+
+function setPrefs_(userId, patch) {
+  const prefs = Object.assign(getPrefs_(userId), patch);
+  getProps_().setProperty('prefs:' + userId, JSON.stringify(prefs));
+  return prefs;
+}
+
+/**
+ * 最近一次顯示的飲食列表（小結或「修改」列表），讓「刪除 2」知道第 2 筆是哪一筆。
+ * list = { date, ids: [飲食明細 ID…] }，EDIT_LIST_MINUTES 分鐘後失效。
+ */
+function setEditList_(userId, list) {
+  const value = Object.assign({}, list, { expiresAt: Date.now() + CONFIG.EDIT_LIST_MINUTES * 60000 });
+  CacheService.getScriptCache().put('editlist:' + userId, JSON.stringify(value), CONFIG.EDIT_LIST_MINUTES * 60);
+}
+
+function getEditList_(userId) {
+  const raw = CacheService.getScriptCache().get('editlist:' + userId);
+  if (!raw) return null;
+  const list = JSON.parse(raw);
+  return list.expiresAt > Date.now() ? list : null;
+}

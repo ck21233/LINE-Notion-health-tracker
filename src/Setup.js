@@ -2,7 +2,7 @@
  * 設定與測試工具：在 Apps Script 編輯器上方選擇函式後按「執行」，結果看「執行紀錄」。
  *
  *   setupCheck             檢查 token、資料庫、欄位名稱是否都對得上
- *   setupAddMissingColumns 在「飲食明細」「食物庫」補上缺少的營養素欄位（例如飽和脂肪、添加糖）
+ *   setupAddMissingColumns 在「飲食明細」「食物庫」補上缺少的營養素欄位（例如飽和脂肪、添加糖）和「份量」欄位
  *   setupCreateDatabases   幫新使用者（朋友、家人）在 Notion 建好三個資料庫
  *   testMessage            模擬傳一則 LINE 訊息，不必真的用手機測
  */
@@ -84,7 +84,7 @@ function checkDb_(ctx, dbId, label, fields, out) {
   });
 }
 
-/** 在「飲食明細」「食物庫」補上 Config 裡有、但 Notion 還沒有的營養素數字欄位 */
+/** 在「飲食明細」「食物庫」補上 Config 裡有、但 Notion 還沒有的營養素數字欄位，以及飲食明細的「份量」 */
 function setupAddMissingColumns() {
   const users = getUsers_();
   Object.keys(users).forEach((uid) => {
@@ -96,6 +96,8 @@ function setupAddMissingColumns() {
       CONFIG.NUTRIENTS.forEach((n) => {
         if (!resolveProp_(schema, n[x[1]])) add[[].concat(n[x[1]])[0]] = { number: { format: 'number' } };
       });
+      // 飲食明細的「份量」：修改份量時用來重算營養值
+      if (x[1] === 'meal' && !resolveProp_(schema, CONFIG.MEAL.multiplier)) add[CONFIG.MEAL.multiplier] = { number: { format: 'number' } };
       if (Object.keys(add).length) {
         notionFetch_(ctx.token, 'patch', '/databases/' + x[0], { properties: add });
         console.log('「' + (users[uid].name || uid) + '」' + x[2] + ' 新增欄位：' + Object.keys(add).join('、'));
@@ -147,6 +149,7 @@ function setupCreateDatabases() {
   mealProps[CONFIG.MEAL.date] = { date: {} };
   mealProps[CONFIG.MEAL.meal] = { select: { options: CONFIG.MEALS.map((m) => ({ name: m })) } };
   CONFIG.NUTRIENTS.forEach((n) => (mealProps[first(n.meal)] = num));
+  mealProps[CONFIG.MEAL.multiplier] = num;
   mealProps[CONFIG.MEAL.method] = { select: { options: [{ name: CONFIG.METHOD_LIBRARY }, { name: CONFIG.METHOD_MANUAL }] } };
   mealProps[CONFIG.MEAL.relation] = { relation: { database_id: daily.id, type: 'dual_property', dual_property: {} } };
   mealProps['食物照片'] = { url: {} };

@@ -11,8 +11,11 @@
  *     daysInRange(start, end)      期間內的每日紀錄（依日期排序）
  *     lastDayWith(key, before)     before 之前最近一次有填 key 的紀錄
  *   飲食明細
- *     createMeal(m)                m = { name, meal, date, nutrients, method, note }，回傳 ID
- *     mealsInRange(start, end)     [{ id, date, meal, name, nutrients }]
+ *     createMeal(m)                m = { name, meal, date, nutrients, method, multiplier, note }，回傳 ID
+ *     getMeal(id)                  { id, date, meal, name, baseName, multiplier, nutrients, archived }；
+ *                                  不是這個人的飲食明細就回傳 null
+ *     updateMeal(id, patch)        patch 可以有 name、meal、date、multiplier、nutrients；改日期會一起改關聯
+ *     mealsInRange(start, end)     [{ id, date, meal, name, baseName, multiplier, nutrients }]
  *     archiveMeal(id, archived)    封存（移到垃圾桶）或還原
  *   食物庫
  *     findFoods(name, mode)        mode：'exact'、'auto'、'contains'，回傳 [{ id, name, nutrients }]
@@ -89,9 +92,13 @@ function dayTag_(date, today) {
 
 /** 按鈕要帶的日期前綴，例如「12/10 」；今天回傳空字串 */
 function datePrefix_(date, today) {
-  if (date === today) return '';
+  return date === today ? '' : shortDate_(date) + ' ';
+}
+
+/** 「12/10」這種短日期 */
+function shortDate_(date) {
   const p = date.split('-').map(Number);
-  return p[1] + '/' + p[2] + ' ';
+  return p[1] + '/' + p[2];
 }
 
 function prettyDate_(dateStr) {

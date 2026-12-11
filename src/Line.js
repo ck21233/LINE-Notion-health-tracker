@@ -51,6 +51,25 @@ function qr_(label, text) {
   return { type: 'action', action: { type: 'message', label: String(label).slice(0, 20), text: String(text || label).slice(0, 300) } };
 }
 
+/** Quick Reply（postback）：按下去不會變成使用者的文字指令，聊天室只顯示 displayText */
+function qrPost_(label, data, displayText) {
+  return {
+    type: 'action',
+    action: { type: 'postback', label: String(label).slice(0, 20), data: postbackData_(data), displayText: String(displayText || label).slice(0, 300) },
+  };
+}
+
+/** postback 的資料：指令物件轉成 JSON（LINE 限制 300 字元） */
+function postbackData_(cmd) {
+  const s = JSON.stringify(cmd);
+  if (s.length > 300) throw new Error('postback 資料太長：' + s);
+  return s;
+}
+
+function flexMsg_(altText, contents) {
+  return { type: 'flex', altText: String(altText).slice(0, 400), contents: contents };
+}
+
 function defaultQuick_() {
   return [qr_('📋 今天', '今天'), qr_('📈 圖表', '圖表'), qr_('↩️ 撤銷', '撤銷'), qr_('🎯 目標', '目標'), qr_('❓ 說明', '說明')];
 }

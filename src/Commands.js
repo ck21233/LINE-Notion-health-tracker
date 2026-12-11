@@ -27,6 +27,8 @@ const HELP_TEXT = [
   '',
   '📋 今天／昨天／12/9：查看小結與目標進度',
   '↩️ 撤銷：刪除上一筆紀錄',
+  '✏️ 修改：列出今天的紀錄，可刪除、改份量／餐別／日期',
+  '　也可以打：刪除 2　改 2 x1.5　改 2 晚餐　清除 體重',
   '🎯 目標：查看目標　目標 熱量 1800 蛋白 120',
   '🔍 查 雞胸：搜尋食物庫',
   '➕ 新增食物 茶葉蛋 70/6/5/1：只存食物庫、不記錄',
@@ -43,12 +45,21 @@ function handleText_(ctx, text) {
   if (cmds.length === 1 && cmds[0].type === 'undo' && cmds[0].word === '取消' && getPending_(ctx.userId)) {
     cmds = [{ type: 'cancelConfirm' }];
   }
+  return runCommands_(ctx, cmds);
+}
+
+/**
+ * 依序執行指令，把結果組成 LINE 訊息：圖片 → 文字 → Flex 卡片，Quick Reply 放在最後一則。
+ * 指令處理函式回傳 { text, quick, images, messages（其他 LINE 訊息）, logged, confirm }。
+ */
+function runCommands_(ctx, cmds) {
   // 傳了「確定／取消」以外的指令，就放棄還在等確認的動作
   if (!cmds.every((c) => c.type === 'confirm' || c.type === 'cancelConfirm')) clearPending_(ctx.userId);
 
   const today = logicalDate_(0);
   const texts = [];
   const images = [];
+  const extra = [];
   const logged = [];
   let quick = null;
 
@@ -67,6 +78,7 @@ function handleText_(ctx, text) {
       r.quick = confirmQuick_();
     }
     if (r.images) r.images.forEach((u) => images.push(u));
+    if (r.messages) r.messages.forEach((m) => extra.push(m));
     if (r.quick) quick = r.quick;
     if (r.logged) logged.push(r.logged);
   });
@@ -87,8 +99,12 @@ function handleText_(ctx, text) {
   }
 
   const messages = images.slice(0, 4).map(imageMsg_);
-  messages.push(textMsg_(texts.join('\n\n') || 'OK', quick || defaultQuick_()));
-  return messages;
+  if (texts.length || !extra.length) messages.push(textMsg_(texts.join('\n\n') || 'OK'));
+  extra.forEach((m) => messages.push(m));
+  const out = messages.slice(-5);
+  const items = (quick || defaultQuick_()).slice(0, 13);
+  if (items.length) out[out.length - 1].quickReply = { items: items };
+  return out;
 }
 
 /**
@@ -96,7 +112,12 @@ function handleText_(ctx, text) {
  * 回傳 { date } 或 { error }
  */
 function commandDate_(cmd, today) {
-  if (cmd.dateRef) return resolveDateRef_(cmd.dateRef, today, cmd.type !== 'summary');
+  if (cmd.dateRef) return resolveDateRef_(cmd.dateRef, today, DATED_TYPES_.indexOf(cmd.type) >= 0);
+  if (cmd.date) {
+    // 按鈕（postback）帶的日期
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cmd.date) || cmd.date > today) return { error: '日期不正確' };
+    return { date: cmd.date };
+  }
   if (cmd.type === 'summary') return { date: addDays_(today, cmd.offset || 0) };
   return { date: today };
 }
@@ -109,7 +130,10 @@ function runCommand_(ctx, cmd, date) {
     case 'whoami':
       return { text: '你的 LINE User ID：\n' + ctx.userId };
     case 'summary':
-      return { text: summaryText_(ctx, date), quick: defaultQuick_() };
+      return {
+        text: summaryText_(ctx, date),
+        quick: [qrPost_('✏️ 修改紀錄', { type: 'editList', date: date }, '修改 ' + shortDate_(date))].concat(defaultQuick_()),
+      };
     case 'undo':
       return undo_(ctx);
     case 'confirm':
@@ -139,6 +163,20 @@ function runCommand_(ctx, cmd, date) {
       };
     case 'chart':
       return makeChart_(ctx, cmd.kind, cmd.days);
+    case 'editList':
+      return editList_(ctx, date, cmd.mode);
+    case 'listMode':
+      return setListMode_(ctx, cmd.mode);
+    case 'mealMenu':
+      return mealMenu_(ctx, cmd);
+    case 'mealDelete':
+      return mealDelete_(ctx, cmd);
+    case 'mealSet':
+      return mealSet_(ctx, cmd);
+    case 'dayMenu':
+      return dayMenu_(ctx, date);
+    case 'clearMetric':
+      return clearMetric_(ctx, cmd.key, date);
     case 'error':
       return { text: '🤔 ' + cmd.message };
     default:
@@ -230,7 +268,7 @@ function logMeal_(ctx, meal, food, date) {
 
   const n = scaleNutrients_(base, mult);
   const mealName = name + multSuffix_(mult);
-  const id = store.createMeal({ name: mealName, meal: meal, date: date, nutrients: n, method: method });
+  const id = store.createMeal({ name: mealName, meal: meal, date: date, nutrients: n, method: method, multiplier: mult });
 
   pushUndo_(ctx.userId, { type: 'meal', label: prefix + meal + ' ' + mealName, pages: [id], food: createdFoodId });
 
@@ -382,6 +420,8 @@ function addNote_(ctx, text, date) {
  *   { type: 'meal', label, pages: [飲食明細 ID], food: 一起新增的食物 ID 或 null }
  *   { type: 'food', label, food: 食物 ID }
  *   { type: 'day', label, date, prev: { water: 500, note: '' } }   每日紀錄改之前的值
+ *   { type: 'mealDelete', label, id }                              刪除的飲食（撤銷＝還原）
+ *   { type: 'mealEdit', label, id, prev: { meal, date, multiplier, nutrients, name } }  修改前的值
  *   { type: 'props', label, db, page, changes: [{ field, prev }] }  舊格式，仍可還原
  */
 function undo_(ctx) {
@@ -400,6 +440,14 @@ function undo_(ctx) {
     }
     if (a.type === 'day') {
       store.updateDay(a.date, a.prev);
+      return { text: '↩️ 已撤銷：' + a.label };
+    }
+    if (a.type === 'mealDelete') {
+      store.archiveMeal(a.id, false);
+      return { text: '↩️ 已撤銷：' + a.label + '（已復原）' };
+    }
+    if (a.type === 'mealEdit') {
+      store.updateMeal(a.id, a.prev);
       return { text: '↩️ 已撤銷：' + a.label };
     }
     if (a.type === 'props') {
@@ -451,19 +499,17 @@ function summaryText_(ctx, date) {
     }
   });
 
+  // 編號和「修改」列表一致，所以看完小結可以直接打「刪除 2」
+  const ordered = orderedMeals_(meals);
+  setEditList_(ctx.userId, { date: date, ids: ordered.map((m) => m.id) });
   lines.push('');
-  if (!meals.length) {
+  if (!ordered.length) {
     lines.push('🍽 還沒有飲食紀錄');
   } else {
-    const order = CONFIG.MEALS.slice();
-    meals.forEach((m) => {
-      if (m.meal && order.indexOf(m.meal) < 0) order.push(m.meal);
-    });
-    order.concat([null]).forEach((meal) => {
-      const list = meals.filter((m) => (m.meal || null) === meal);
-      if (!list.length) return;
-      const kcal = round1_(list.reduce((s, m) => s + (m.nutrients.kcal || 0), 0));
-      lines.push((CONFIG.MEAL_EMOJI[meal] || '🍽') + ' ' + (meal || '未分類') + '（' + kcal + ' kcal）：' + list.map((m) => m.name).join('、'));
+    mealGroups_(ordered).forEach((g) => {
+      const kcal = round1_(g.list.reduce((s, m) => s + (m.nutrients.kcal || 0), 0));
+      lines.push((CONFIG.MEAL_EMOJI[g.meal] || '🍽') + ' ' + (g.meal || '未分類') + '（' + kcal + ' kcal）：' +
+        g.list.map((m) => circled_(ordered.indexOf(m) + 1) + m.name).join('、'));
     });
   }
 

@@ -42,6 +42,7 @@ const CONFIG = {
     relation: '每日記錄',
     method: '估算方式',
     note: '備註',
+    multiplier: '份量',
   },
 
   // 「估算方式」欄位要填的值
@@ -111,4 +112,9 @@ const CONFIG = {
 
   // 「確定／取消」待確認動作的有效時間（分鐘）
   CONFIRM_MINUTES: 10,
+
+  // 「修改」列表的編號可以用多久（分鐘），例如「刪除 2」指的是最近一次列表的第 2 筆
+  EDIT_LIST_MINUTES: 30,
+  // 修改列表的預設呈現方式：'card'（卡片）或 'text'（文字），每個人可以用「列表 文字」改
+  EDIT_LIST_MODE: 'card',
 };
