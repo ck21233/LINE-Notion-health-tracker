@@ -14,6 +14,9 @@ const CONFIG = {
   // 凌晨 4 點前算前一天
   DAY_START_HOUR: 4,
 
+  // 最多可以補登幾天前的紀錄（例如「昨天 晚餐 滷肉飯」「12/9 體重 65」）
+  BACKFILL_MAX_DAYS: 31,
+
   // 「每日健康紀錄」頁面標題格式，例如 261208
   DAILY_TITLE_FORMAT: 'yyMMdd',
 

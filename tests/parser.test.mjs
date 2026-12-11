@@ -118,3 +118,54 @@ test('使用者實際範例：黏在一起的倍數、斜線中間有空白', ()
   assert.equal(one('早餐 茶葉蛋2份').food.multiplier, 2);
   assert.equal(one('早餐 Box2').food.name, 'Box2', '英文名稱不拆');
 });
+
+test('日期前綴（補登）', () => {
+  const c = one('昨天 晚餐 滷肉飯');
+  assert.equal(c.type, 'meal');
+  assert.equal(c.meal, '晚餐');
+  assert.deepEqual(c.dateRef, { offset: -1 });
+  assert.equal(c.dateText, '昨天');
+  assert.equal(one('昨天晚餐 滷肉飯').meal, '晚餐', '昨天後面可以不空格');
+  assert.deepEqual(one('前天 體重 65').dateRef, { offset: -2 });
+  assert.deepEqual(one('大前天 備註 聚餐').dateRef, { offset: -3 });
+  assert.deepEqual(one('12/9 水 =2000').dateRef, { year: null, month: 12, day: 9 });
+  assert.deepEqual(one('12-9 睡 7').dateRef, { year: null, month: 12, day: 9 });
+  assert.deepEqual(one('12.9 運動 30').dateRef, { year: null, month: 12, day: 9 });
+  assert.deepEqual(one('2026/12/9 體重 65').dateRef, { year: 2026, month: 12, day: 9 });
+  assert.equal(one('１２／９ 體重 65').dateRef.day, 9, '全形也可以');
+  assert.deepEqual(one('昨天 鮪魚飯糰').type, 'askMeal');
+  assert.equal(one('昨天 鮪魚飯糰').raw, '鮪魚飯糰');
+});
+
+test('日期前綴：只有日期是看小結；不適用的指令會提示', () => {
+  assert.equal(one('昨天').type, 'summary');
+  assert.equal(one('前天').offset, -2);
+  assert.equal(one('12/9').type, 'summary');
+  assert.deepEqual(one('12/9').dateRef, { year: null, month: 12, day: 9 });
+  assert.equal(one('昨天 目標 熱量 1800').type, 'error');
+  assert.equal(one('昨天 查 雞胸').type, 'error');
+});
+
+test('日期前綴：不影響營養數值與一般食物', () => {
+  assert.equal(one('550/17/30/58').dateRef, undefined, '月份不合理就不是日期');
+  assert.notEqual(one('550/17/30/58').type, 'summary');
+  assert.equal(one('13/5 體重 65').dateRef, undefined);
+  assert.equal(one('12/9體重 65').dateRef, undefined, '數字日期後面一定要空格');
+  assert.equal(one('點心 大腸包小腸 550/17/30/58').food.nutrients.kcal, 550);
+  assert.equal(one('今日小結').type, 'summary');
+});
+
+test('日期前綴：多行沿用', () => {
+  const r = parse('昨天 早餐 茶葉蛋\n高纖豆漿300ml 118/11/5/9\n晚餐 滷肉飯\n12/1 體重 65\n水 500');
+  assert.deepEqual(r.map((c) => c.type), ['meal', 'meal', 'meal', 'metrics', 'metrics']);
+  assert.deepEqual(r.slice(0, 3).map((c) => c.dateRef), [{ offset: -1 }, { offset: -1 }, { offset: -1 }]);
+  assert.equal(r[1].meal, '早餐');
+  assert.deepEqual(r[4].dateRef, { year: null, month: 12, day: 1 });
+
+  // 單獨一行日期、後面還有其他行：當作後面幾行的日期
+  const h = parse('12/9\n早餐 鮪魚飯糰\n水 500');
+  assert.deepEqual(h.map((c) => c.type), ['meal', 'metrics']);
+  assert.ok(h.every((c) => c.dateRef.day === 9));
+  // 日期不會沿用到非記錄類指令
+  assert.equal(parse('昨天 水 500\n今日小結')[1].dateRef, undefined);
+});

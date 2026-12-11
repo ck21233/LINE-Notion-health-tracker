@@ -44,36 +44,96 @@ function canonicalMeal_(word) {
   return CONFIG.MEAL_ALIASES[word] || null;
 }
 
+/** 可以加日期前綴的指令（記錄類） */
+const DATED_TYPES_ = ['meal', 'askMeal', 'metrics', 'note'];
+
 /**
  * 解析整則訊息（可多行，一行一筆）。
- * 沒寫餐別的行，會沿用上一行的餐別，例如：
- *   早餐 茶葉蛋
- *   高纖豆漿300ml      ← 也算早餐
+ * 沒寫餐別的行，會沿用上一行的餐別；沒寫日期的記錄，會沿用上一行的日期，例如：
+ *   昨天 早餐 茶葉蛋
+ *   高纖豆漿300ml      ← 也算昨天的早餐
+ * 單獨一行日期（例如「昨天」「12/9」）後面還有其他行時，當作後面幾行的日期；
+ * 只有它自己的話，是看那天的小結。
  */
 function parseMessage(text) {
   const lines = String(text == null ? '' : text).split(/\r?\n/);
   const out = [];
   let lastMeal = null;
-  for (const line of lines) {
-    const cmd = parseLine(line);
-    if (!cmd) continue;
+  let lastDate = null;
+  lines.forEach((line, i) => {
+    let cmd = parseLine(line);
+    if (!cmd) return;
+    if (cmd.dateOnly && lines.slice(i + 1).some((l) => normalizeText_(l))) {
+      lastDate = { ref: cmd.dateRef, text: cmd.dateText };
+      return;
+    }
+    if (cmd.dateRef && !cmd.dateOnly) lastDate = { ref: cmd.dateRef, text: cmd.dateText };
+    else if (lastDate && DATED_TYPES_.indexOf(cmd.type) >= 0) {
+      cmd.dateRef = lastDate.ref;
+      cmd.dateText = lastDate.text;
+    }
     if (cmd.type === 'meal') lastMeal = cmd.meal;
     if (cmd.type === 'askMeal' && lastMeal) {
-      out.push({ type: 'meal', meal: lastMeal, food: cmd.food });
-      continue;
+      cmd = { type: 'meal', meal: lastMeal, food: cmd.food, dateRef: cmd.dateRef, dateText: cmd.dateText };
+      if (!cmd.dateRef) delete cmd.dateRef;
+      if (!cmd.dateText) delete cmd.dateText;
     }
     out.push(cmd);
-  }
+  });
   return out;
+}
+
+const DATE_WORDS_ = { 今天: 0, 今日: 0, 昨天: -1, 昨日: -1, 前天: -2, 大前天: -3 };
+
+/**
+ * 行首的日期前綴。回傳 { ref, text, rest } 或 null
+ *   ref：{ offset: -1 }（相對今天）或 { year: 2026|null, month: 12, day: 9 }
+ *   text：原本寫的日期字樣；rest：日期後面的內容
+ * 「昨天／前天／大前天」後面可以不空格（昨天晚餐 滷肉飯）；「今天」和數字日期後面一定要空格。
+ */
+function parseDatePrefix_(t) {
+  let m = t.match(/^(大前天|前天|昨天|昨日)\s*(.*)$/);
+  if (m) return { ref: { offset: DATE_WORDS_[m[1]] }, text: m[1], rest: m[2].trim() };
+  m = t.match(/^(今天|今日)(?:\s+(.*))?$/);
+  if (m) return { ref: { offset: 0 }, text: m[1], rest: (m[2] || '').trim() };
+  m = t.match(/^(?:(\d{4})[\/\-.])?(\d{1,2})[\/\-.](\d{1,2})(?:\s+(.*))?$/);
+  if (m) {
+    const month = parseInt(m[2], 10);
+    const day = parseInt(m[3], 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const ref = { year: m[1] ? parseInt(m[1], 10) : null, month: month, day: day };
+    return { ref: ref, text: m[0].slice(0, m[0].length - (m[4] || '').length).trim(), rest: (m[4] || '').trim() };
+  }
+  return null;
 }
 
 function parseLine(line) {
   const t = normalizeText_(line);
   if (!t) return null;
 
+  const dp = parseDatePrefix_(t);
+  if (dp) {
+    if (!dp.rest) {
+      // 只有日期：看那天的小結
+      const cmd = 'offset' in dp.ref ? { type: 'summary', offset: dp.ref.offset } : { type: 'summary', dateRef: dp.ref };
+      return Object.assign(cmd, { dateOnly: true, dateRef: dp.ref, dateText: dp.text });
+    }
+    const cmd = parseCommand_(dp.rest);
+    if (DATED_TYPES_.indexOf(cmd.type) < 0) {
+      if (cmd.type === 'error' || cmd.type === 'unknown') return cmd;
+      return { type: 'error', message: '日期只能加在飲食、身體數據、備註前面，例如：昨天 晚餐 滷肉飯' };
+    }
+    cmd.dateRef = dp.ref;
+    cmd.dateText = dp.text;
+    return cmd;
+  }
+  return parseCommand_(t);
+}
+
+/** 解析一行（已正規化、已去掉日期前綴）的指令 */
+function parseCommand_(t) {
   if (/^(說明|help|指令|使用說明|教學|\?)$/i.test(t)) return { type: 'help' };
-  if (/^(今天|今日|小結|今日小結|總結)$/.test(t)) return { type: 'summary', offset: 0 };
-  if (/^(昨天|昨日)$/.test(t)) return { type: 'summary', offset: -1 };
+  if (/^(小結|今日小結|總結)$/.test(t)) return { type: 'summary', offset: 0 };
   if (/^(確定|確認|確定記錄|ok|yes)$/i.test(t)) return { type: 'confirm' };
   if (/^(取消確認|不要|算了|no)$/i.test(t)) return { type: 'cancelConfirm' };
   if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo', word: t };

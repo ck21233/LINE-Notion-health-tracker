@@ -41,6 +41,59 @@ function addDays_(dateStr, n) {
   return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd');
 }
 
+/** 兩個 yyyy-MM-dd 相差幾天（b - a） */
+function daysBetween_(a, b) {
+  const t = (s) => {
+    const p = s.split('-').map(Number);
+    return Date.UTC(p[0], p[1] - 1, p[2]);
+  };
+  return Math.round((t(b) - t(a)) / 86400000);
+}
+
+/**
+ * 把解析器的日期（{ offset } 或 { year, month, day }）換成 yyyy-MM-dd。
+ * 沒寫年份時取「不在未來、離今天最近」的那一天。
+ * 回傳 { date } 或 { error }；forWrite 為 true 時另外檢查補登天數上限。
+ */
+function resolveDateRef_(ref, today, forWrite) {
+  let date;
+  let lastYear = false;
+  if ('offset' in ref) {
+    date = addDays_(today, ref.offset);
+  } else {
+    const pad = (n) => (n < 10 ? '0' : '') + n;
+    const make = (y) => y + '-' + pad(ref.month) + '-' + pad(ref.day);
+    const valid = (d) => addDays_(d, 0) === d;
+    const y = ref.year || Number(today.slice(0, 4));
+    date = make(y);
+    // 沒寫年份：今年的這一天還沒到（或今年沒有這一天，例如 2/29），就往前找一年
+    if (!ref.year && (!valid(date) || date > today)) {
+      if (valid(date)) lastYear = true;
+      date = make(y - 1);
+    }
+    if (!valid(date)) return { error: '沒有 ' + ref.month + '/' + ref.day + ' 這一天' };
+  }
+  if (date > today) return { error: '不能記未來的日期（' + prettyDate_(date) + '）' };
+  if (forWrite && daysBetween_(date, today) > CONFIG.BACKFILL_MAX_DAYS) {
+    // 例如 12/8 打「12/9」：多半是打錯日期，而不是要補登去年的 12/9
+    if (lastYear) return { error: '不能記未來的日期（' + ref.month + '/' + ref.day + '）' };
+    return { error: '只能補登 ' + CONFIG.BACKFILL_MAX_DAYS + ' 天內的紀錄（' + prettyDate_(date) + '），更早的請直接到 Notion 修改' };
+  }
+  return { date: date };
+}
+
+/** 不是今天時的日期標示，例如「12/10（四）」；今天回傳空字串 */
+function dayTag_(date, today) {
+  return date === today ? '' : prettyDate_(date);
+}
+
+/** 按鈕要帶的日期前綴，例如「12/10 」；今天回傳空字串 */
+function datePrefix_(date, today) {
+  if (date === today) return '';
+  const p = date.split('-').map(Number);
+  return p[1] + '/' + p[2] + ' ';
+}
+
 function prettyDate_(dateStr) {
   const p = dateStr.split('-').map(Number);
   const d = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12));

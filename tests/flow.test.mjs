@@ -296,3 +296,82 @@ test('待確認動作：傳其他指令就放棄；超過時間就失效', () =>
   assert.match(lastText(send('確定')), /超過 10 分鐘/);
   assert.ok(!note());
 });
+
+test('補登：日期換算', () => {
+  const { app } = setup();
+  const r = (ref, today, forWrite = true) => JSON.parse(JSON.stringify(app.run(`resolveDateRef_(${JSON.stringify(ref)}, ${JSON.stringify(today)}, ${forWrite})`)));
+  assert.deepEqual(r({ offset: -1 }, '2026-12-08'), { date: '2026-12-07' });
+  assert.deepEqual(r({ year: null, month: 12, day: 30 }, '2027-01-02'), { date: '2026-12-30' }, '跨年');
+  assert.deepEqual(r({ year: null, month: 12, day: 8 }, '2026-12-08'), { date: '2026-12-08' });
+  assert.match(r({ year: 2026, month: 12, day: 9 }, '2026-12-08').error, /不能記未來/);
+  assert.match(r({ year: null, month: 2, day: 30 }, '2026-12-08').error, /沒有 2\/30/);
+  assert.deepEqual(r({ year: null, month: 2, day: 29 }, '2029-01-05', false), { date: '2028-02-29' }, '閏年');
+  assert.deepEqual(r({ year: null, month: 11, day: 7 }, '2026-12-08'), { date: '2026-11-07' }, '剛好 31 天');
+  assert.match(r({ year: null, month: 11, day: 6 }, '2026-12-08').error, /31 天/);
+  assert.deepEqual(r({ year: null, month: 11, day: 6 }, '2026-12-08', false), { date: '2026-11-06' }, '看小結不受補登上限限制');
+});
+
+test('補登飲食：寫到指定日期，回覆標示日期與當天累計', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const t = lastText(send('昨天 晚餐 鮪魚飯糰'));
+  assert.match(t, /晚餐（12\/7（一） 補登）：鮪魚飯糰/);
+  assert.match(t, /📊 12\/7（一） 累計/);
+  const m = live(ids.meal)[0];
+  assert.equal(notion.val(m, '日期'), '2026-12-07');
+  const day = live(ids.daily).find((p) => notion.val(p, '日期') === '2026-12-07');
+  assert.deepEqual(notion.val(m, '每日記錄'), [{ id: day.id }]);
+  assert.match(lastText(send('撤銷')), /已撤銷：12\/7 晚餐 鮪魚飯糰/);
+  assert.equal(live(ids.meal).length, 0);
+});
+
+test('補登：多行混合今天與過去，各自顯示累計', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const t = lastText(send('早餐 鮪魚飯糰\n12/6 午餐 鮪魚飯糰\n晚餐 鮪魚飯糰'));
+  const dates = live(ids.meal).map((p) => notion.val(p, '日期')).sort();
+  assert.deepEqual(dates, ['2026-12-06', '2026-12-06', '2026-12-08']);
+  assert.match(t, /📊 今日累計\n🔥 193 /);
+  assert.match(t, /📊 12\/6（日） 累計\n🔥 386 /);
+});
+
+test('補登身體數據與備註，凌晨 4 點前的「昨天」是前兩個日曆天', () => {
+  const { send, lastText, live, ids, notion, app } = setup();
+  let t = lastText(send('昨天 水 500'));
+  assert.match(t, /📅 12\/7（一） 補登/);
+  assert.match(t, /當天共 500/);
+  send('昨天 備註 聚餐');
+  const day = live(ids.daily).find((p) => notion.val(p, '日期') === '2026-12-07');
+  assert.equal(notion.val(day, '飲水量'), 500);
+  assert.equal(notion.val(day, '備註'), '聚餐');
+  assert.match(lastText(send('撤銷')), /已撤銷：12\/7 備註/);
+
+  app.clock.now = Date.UTC(2026, 11, 8, 18, 30); // 台北 12/9 02:30，邏輯上還是 12/8
+  send('昨天 睡 7');
+  const d7 = live(ids.daily).find((p) => notion.val(p, '日期') === '2026-12-07');
+  assert.equal(notion.val(d7, '睡眠時間'), 7);
+});
+
+test('補登：未來、超過 31 天、不適用的指令都會擋下', () => {
+  const { send, lastText, live, ids } = setup();
+  assert.match(lastText(send('12/9 水 500')), /不能記未來的日期/);
+  assert.match(lastText(send('2026/10/1 水 500')), /只能補登 31 天內/);
+  assert.match(lastText(send('昨天 目標 熱量 1800')), /日期只能加在/);
+  assert.equal(live(ids.daily).length, 0);
+});
+
+test('補登：只打食物名稱時，餐別按鈕帶日期；找不到時範例也帶日期', () => {
+  const { send, lastText } = setup();
+  const msgs = send('昨天 鮪魚飯糰');
+  assert.match(lastText(msgs), /記在 12\/7（一） 的哪一餐/);
+  assert.equal(msgs[0].quickReply.items[0].action.text, '12/7 早餐 鮪魚飯糰');
+  assert.match(lastText(send('昨天 午餐 牛肉麵')), /12\/7 午餐 牛肉麵 550\/17\/30\/58/);
+  const multi = send('昨天 午餐 雞胸肉');
+  assert.ok(multi[0].quickReply.items.every((i) => i.action.text.startsWith('12/7 午餐 ')));
+});
+
+test('看指定日期的小結', () => {
+  const { send, lastText } = setup();
+  send('12/6 早餐 鮪魚飯糰');
+  assert.match(lastText(send('12/6')), /12\/6（日） 健康小結[\s\S]*早餐（193 kcal）/);
+  assert.match(lastText(send('前天')), /12\/6（日） 健康小結/);
+  assert.match(lastText(send('2026/10/1')), /10\/1（四） 健康小結/);
+});

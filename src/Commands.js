@@ -22,7 +22,10 @@ const HELP_TEXT = [
   '體重 65.5　體脂 25',
   '水 500（累加）　睡 7.5　運動 30（累加）',
   '',
-  '📋 今天／昨天：查看小結與目標進度',
+  '📅 補登：前面加日期（31 天內）',
+  '昨天 晚餐 滷肉飯　12/9 體重 65',
+  '',
+  '📋 今天／昨天／12/9：查看小結與目標進度',
   '↩️ 撤銷：刪除上一筆紀錄',
   '🎯 目標：查看目標　目標 熱量 1800 蛋白 120',
   '🔍 查 雞胸：搜尋食物庫',
@@ -52,7 +55,8 @@ function handleText_(ctx, text) {
   cmds.forEach((cmd) => {
     let r;
     try {
-      r = runCommand_(ctx, cmd, today);
+      const d = commandDate_(cmd, today);
+      r = d.error ? { text: '🤔 ' + d.error } : runCommand_(ctx, cmd, d.date);
     } catch (err) {
       console.error(err && err.stack ? err.stack : err);
       r = { text: '⚠️ ' + (err && err.message ? err.message : err) };
@@ -68,11 +72,17 @@ function handleText_(ctx, text) {
   });
 
   if (logged.length) {
-    try {
-      texts.push(progressText_(ctx, today, logged));
-    } catch (err) {
-      console.error(err);
-    }
+    const dates = [];
+    logged.forEach((l) => {
+      if (dates.indexOf(l.date) < 0) dates.push(l.date);
+    });
+    dates.forEach((date) => {
+      try {
+        texts.push(progressText_(ctx, date, logged.filter((l) => l.date === date)));
+      } catch (err) {
+        console.error(err);
+      }
+    });
     if (!quick) quick = [qr_('↩️ 撤銷', '撤銷'), qr_('📋 今天', '今天'), qr_('📈 圖表', '圖表')];
   }
 
@@ -81,14 +91,25 @@ function handleText_(ctx, text) {
   return messages;
 }
 
-function runCommand_(ctx, cmd, today) {
+/**
+ * 這個指令要作用在哪一天：有日期前綴就換算（記錄類會檢查補登上限），小結用 offset，其餘是今天。
+ * 回傳 { date } 或 { error }
+ */
+function commandDate_(cmd, today) {
+  if (cmd.dateRef) return resolveDateRef_(cmd.dateRef, today, cmd.type !== 'summary');
+  if (cmd.type === 'summary') return { date: addDays_(today, cmd.offset || 0) };
+  return { date: today };
+}
+
+/** date：這個指令要作用的日期（yyyy-MM-dd），一般是今天，補登時是指定的那一天 */
+function runCommand_(ctx, cmd, date) {
   switch (cmd.type) {
     case 'help':
       return { text: HELP_TEXT };
     case 'whoami':
       return { text: '你的 LINE User ID：\n' + ctx.userId };
     case 'summary':
-      return { text: summaryText_(ctx, logicalDate_(cmd.offset)), quick: defaultQuick_() };
+      return { text: summaryText_(ctx, date), quick: defaultQuick_() };
     case 'undo':
       return undo_(ctx);
     case 'confirm':
@@ -102,15 +123,15 @@ function runCommand_(ctx, cmd, today) {
     case 'search':
       return searchFoods_(ctx, cmd.keyword);
     case 'note':
-      return addNote_(ctx, cmd.text, today);
+      return addNote_(ctx, cmd.text, date);
     case 'addFood':
       return addFood_(ctx, cmd.food);
     case 'metrics':
-      return logMetrics_(ctx, cmd.items, today);
+      return logMetrics_(ctx, cmd.items, date);
     case 'meal':
-      return logMeal_(ctx, cmd.meal, cmd.food, today);
+      return logMeal_(ctx, cmd.meal, cmd.food, date);
     case 'askMeal':
-      return askMeal_(ctx, cmd);
+      return askMeal_(ctx, cmd, date);
     case 'chartMenu':
       return {
         text: '要看哪一種圖表？\n預設最近 ' + CONFIG.CHART_DEFAULT_DAYS + ' 天，也可以打「體重圖 90」看 90 天。',
@@ -156,15 +177,16 @@ function multSuffix_(mult) {
   return mult !== 1 ? ' ×' + mult : '';
 }
 
-function notFoundText_(meal, name) {
+function notFoundText_(meal, name, prefix) {
+  const head = (prefix || '') + meal + ' ' + name;
   return [
     '🔍 食物庫找不到「' + name + '」',
     '第一次吃的話，請補上營養數值（會自動存進食物庫）：',
     '',
-    meal + ' ' + name + ' 550/17/30/58',
+    head + ' 550/17/30/58',
     '（熱量/蛋白質/脂肪/碳水，可再接 /鈉/纖維/糖）',
     '',
-    '或：' + meal + ' ' + name + ' 熱量550 蛋白17 脂肪30 碳水58',
+    '或：' + head + ' 熱量550 蛋白17 脂肪30 碳水58',
   ].join('\n');
 }
 
@@ -176,6 +198,8 @@ function logMeal_(ctx, meal, food, date) {
   let createdFoodId = null;
   let extra = '';
   const store = getStore_(ctx);
+  const today = logicalDate_(0);
+  const prefix = datePrefix_(date, today);
 
   if (food.nutrients) {
     base = completeNutrients_(food.nutrients);
@@ -186,18 +210,18 @@ function logMeal_(ctx, meal, food, date) {
     }
   } else {
     const foods = store.findFoods(name, 'auto');
-    if (!foods.length) return { text: notFoundText_(meal, name) };
+    if (!foods.length) return { text: notFoundText_(meal, name, prefix) };
     const exact = foods.find((f) => f.name === name);
     if (!exact && foods.length > 1) {
       const suffix = mult !== 1 ? ' x' + mult : '';
       return {
         text: '食物庫有 ' + foods.length + ' 個項目符合「' + name + '」，要記哪一個？',
-        quick: foods.slice(0, 13).map((f) => qr_(f.name, meal + ' ' + f.name + suffix)),
+        quick: foods.slice(0, 13).map((f) => qr_(f.name, prefix + meal + ' ' + f.name + suffix)),
       };
     }
     const f = exact || foods[0];
     if (!Object.keys(f.nutrients).length) {
-      return { text: '「' + f.name + '」在食物庫裡沒有營養數值。\n請先到 Notion 補上，或直接輸入：\n' + meal + ' ' + f.name + ' 熱量/蛋白/脂肪/碳水' };
+      return { text: '「' + f.name + '」在食物庫裡沒有營養數值。\n請先到 Notion 補上，或直接輸入：\n' + prefix + meal + ' ' + f.name + ' 熱量/蛋白/脂肪/碳水' };
     }
     base = f.nutrients;
     name = f.name;
@@ -208,15 +232,16 @@ function logMeal_(ctx, meal, food, date) {
   const mealName = name + multSuffix_(mult);
   const id = store.createMeal({ name: mealName, meal: meal, date: date, nutrients: n, method: method });
 
-  pushUndo_(ctx.userId, { type: 'meal', label: meal + ' ' + mealName, pages: [id], food: createdFoodId });
+  pushUndo_(ctx.userId, { type: 'meal', label: prefix + meal + ' ' + mealName, pages: [id], food: createdFoodId });
 
   const emoji = CONFIG.MEAL_EMOJI[meal] || '✅';
-  let text = '✅ ' + emoji + meal + '：' + mealName + '\n' + nutrientLine_(n);
+  const tag = date === today ? '' : '（' + prettyDate_(date) + ' 補登）';
+  let text = '✅ ' + emoji + meal + tag + '：' + mealName + '\n' + nutrientLine_(n);
   if (extra) text += '\n' + extra;
-  return { text: text, logged: { id: id, nutrients: n } };
+  return { text: text, logged: { id: id, nutrients: n, date: date } };
 }
 
-/** 記錄後附上今日累計 */
+/** 記錄後附上那一天的累計 */
 function progressText_(ctx, date, logged) {
   const meals = getStore_(ctx).mealsInRange(date, date);
   const ids = {};
@@ -226,7 +251,7 @@ function progressText_(ctx, date, logged) {
   });
   const t = sumNutrients_(meals);
   const g = getGoals_(ctx.userId);
-  const lines = ['📊 今日累計'];
+  const lines = [date === logicalDate_(0) ? '📊 今日累計' : '📊 ' + prettyDate_(date) + ' 累計'];
   lines.push('🔥 ' + t.kcal + ' / ' + g.kcal + ' kcal（' + pct_(t.kcal, g.kcal) + '%）');
   if (g.protein) lines.push('💪 蛋白質 ' + t.protein + ' / ' + g.protein + ' g');
   const left = round1_(g.kcal - t.kcal);
@@ -246,15 +271,18 @@ function suggestedMealOrder_() {
   return [first].concat(CONFIG.MEALS.filter((m) => m !== first));
 }
 
-/** 只打食物名稱時，先確認食物庫有，再跳出餐別按鈕 */
-function askMeal_(ctx, cmd) {
+/** 只打食物名稱時，先確認食物庫有，再跳出餐別按鈕（補登時按鈕會帶日期） */
+function askMeal_(ctx, cmd, date) {
   const food = cmd.food;
+  const today = logicalDate_(0);
+  const prefix = datePrefix_(date, today);
   if (!food.nutrients && !getStore_(ctx).findFoods(food.name, 'auto').length) {
-    return { text: '🤔 看不懂「' + cmd.raw + '」，食物庫裡也找不到。\n\n要記錄飲食請加上餐別，例如：\n早餐 ' + food.name + ' 550/17/30/58\n\n傳「說明」可以看所有指令。' };
+    return { text: '🤔 看不懂「' + cmd.raw + '」，食物庫裡也找不到。\n\n要記錄飲食請加上餐別，例如：\n' + prefix + '早餐 ' + food.name + ' 550/17/30/58\n\n傳「說明」可以看所有指令。' };
   }
+  const order = date === today ? suggestedMealOrder_() : CONFIG.MEALS;
   return {
-    text: '要把「' + food.name + multSuffix_(food.multiplier) + '」記在哪一餐？',
-    quick: suggestedMealOrder_().map((m) => qr_((CONFIG.MEAL_EMOJI[m] || '') + m, m + ' ' + cmd.raw)),
+    text: '要把「' + food.name + multSuffix_(food.multiplier) + '」記在' + (date === today ? '' : ' ' + prettyDate_(date) + ' 的') + '哪一餐？',
+    quick: order.map((m) => qr_((CONFIG.MEAL_EMOJI[m] || '') + m, prefix + m + ' ' + cmd.raw)),
   };
 }
 
@@ -284,9 +312,10 @@ function logMetrics_(ctx, items, date) {
   const store = getStore_(ctx);
   const day = store.getDay(date) || {};
   const goals = getGoals_(ctx.userId);
+  const today = logicalDate_(0);
   const patch = {};
   const prev = {};
-  const lines = [];
+  const lines = date === today ? [] : ['📅 ' + prettyDate_(date) + ' 補登'];
   const labels = [];
 
   items.forEach((it) => {
@@ -306,7 +335,7 @@ function logMetrics_(ctx, items, date) {
 
   if (Object.keys(patch).length) {
     store.updateDay(date, patch);
-    pushUndo_(ctx.userId, { type: 'day', date: date, prev: prev, label: labels.join('、') });
+    pushUndo_(ctx.userId, { type: 'day', date: date, prev: prev, label: datePrefix_(date, today) + labels.join('、') });
   }
   return { text: lines.join('\n'), quick: [qr_('↩️ 撤銷', '撤銷'), qr_('📋 今天', '今天'), qr_('⚖️ 體重圖', '體重圖')] };
 }
@@ -328,7 +357,8 @@ function metricLine_(ctx, metric, it, next, goals, date) {
   }
   const goal = goals[metric.key];
   if (it.mode === 'add') {
-    return head + '+' + it.value + ' ' + metric.unit + ' → 今天共 ' + next + (goal ? ' / ' + goal : '') + ' ' + metric.unit + (goal ? '（' + pct_(next, goal) + '%）' : '');
+    const when = date === logicalDate_(0) ? '今天' : '當天';
+    return head + '+' + it.value + ' ' + metric.unit + ' → ' + when + '共 ' + next + (goal ? ' / ' + goal : '') + ' ' + metric.unit + (goal ? '（' + pct_(next, goal) + '%）' : '');
   }
   return head + next + ' ' + metric.unit + (goal ? '（目標 ' + goal + '）' : '');
 }
@@ -340,8 +370,9 @@ function addNote_(ctx, text, date) {
   const prev = day.note || '';
   const next = prev ? prev + '；' + text : text;
   store.updateDay(date, { note: next });
-  pushUndo_(ctx.userId, { type: 'day', date: date, prev: { note: prev }, label: '備註' });
-  return { text: '🗒 已加入備註：' + text };
+  const today = logicalDate_(0);
+  pushUndo_(ctx.userId, { type: 'day', date: date, prev: { note: prev }, label: datePrefix_(date, today) + '備註' });
+  return { text: '🗒 已加入' + (date === today ? '' : ' ' + prettyDate_(date) + ' 的') + '備註：' + text };
 }
 
 // ---------- 撤銷 ----------
