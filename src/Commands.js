@@ -22,6 +22,9 @@ const HELP_TEXT = [
   '體重 65.5　體脂 25',
   '水 500（累加）　睡 7.5　運動 30（累加）',
   '',
+  '📝 只記錄、不存進食物庫：最後加「不存」',
+  '晚餐 喜酒 1200/50/60/100 不存',
+  '',
   '📅 補登：前面加日期（31 天內）',
   '昨天 晚餐 滷肉飯　12/9 體重 65',
   '',
@@ -342,16 +345,17 @@ function multSuffix_(mult) {
   return mult !== 1 ? ' ×' + mult : '';
 }
 
-function notFoundText_(meal, name, prefix) {
+function notFoundText_(meal, name, prefix, noSave) {
   const head = (prefix || '') + meal + ' ' + name;
+  const tail = noSave ? ' 不存' : '';
   return [
     '🔍 食物庫找不到「' + name + '」',
-    '第一次吃的話，請補上營養數值（會自動存進食物庫）：',
+    noSave ? '請補上營養數值（這次不會存進食物庫）：' : '第一次吃的話，請補上營養數值（會自動存進食物庫）：',
     '',
-    head + ' 550/17/30/58',
+    head + ' 550/17/30/58' + tail,
     '（熱量/蛋白質/脂肪/碳水，可再接 /鈉/纖維/糖）',
     '',
-    '或：' + head + ' 熱量550 蛋白17 脂肪30 碳水58',
+    '或：' + head + ' 熱量550 蛋白17 脂肪30 碳水58' + tail,
   ].join('\n');
 }
 
@@ -374,13 +378,17 @@ function logMeal_(ctx, cmd, date) {
     // 先檢查數值，打錯的不要存進食物庫
     const checked = checkMealResult_(cmd, date, name, base, mult);
     if (checked) return checked;
-    if (!store.findFoods(name, 'exact').length) {
+    if (store.findFoods(name, 'exact').length) {
+      // 食物庫已經有同名的，本來就不會重複存
+    } else if (food.noSave) {
+      extra = '📝 沒有存進食物庫';
+    } else {
       createdFoodId = store.createFood(name, base);
       extra = '📚 已存進食物庫，下次只要打「' + meal + ' ' + name + '」';
     }
   } else {
     const foods = store.findFoods(name, 'auto');
-    if (!foods.length) return { text: notFoundText_(meal, name, prefix) };
+    if (!foods.length) return { text: notFoundText_(meal, name, prefix, food.noSave) };
     const exact = foods.find((f) => f.name === name);
     if (!exact && foods.length > 1) {
       const suffix = mult !== 1 ? ' x' + mult : '';
@@ -391,8 +399,9 @@ function logMeal_(ctx, cmd, date) {
     }
     const f = exact || foods[0];
     if (!Object.keys(f.nutrients).length) {
-      return { text: '「' + f.name + '」在食物庫裡沒有營養數值。\n請先到 Notion 補上，或直接輸入：\n' + prefix + meal + ' ' + f.name + ' 熱量/蛋白/脂肪/碳水' };
+      return { text: '「' + f.name + '」在食物庫裡沒有營養數值。\n請先到 Notion 補上，或直接輸入：\n' + prefix + meal + ' ' + f.name + ' 熱量/蛋白/脂肪/碳水' + (food.noSave ? ' 不存' : '') };
     }
+    if (food.noSave) extra = '💡「不存」只對自己輸入營養值的新食物有用（「' + f.name + '」本來就在食物庫裡）';
     base = f.nutrients;
     name = f.name;
     method = CONFIG.METHOD_LIBRARY;
@@ -449,7 +458,7 @@ function askMeal_(ctx, cmd, date) {
   const today = logicalDate_(0);
   const prefix = datePrefix_(date, today);
   if (!food.nutrients && !getStore_(ctx).findFoods(food.name, 'auto').length) {
-    return { text: '🤔 看不懂「' + cmd.raw + '」，食物庫裡也找不到。\n\n要記錄飲食請加上餐別，例如：\n' + prefix + '早餐 ' + food.name + ' 550/17/30/58\n\n傳「說明」可以看所有指令。' };
+    return { text: '🤔 看不懂「' + cmd.raw + '」，食物庫裡也找不到。\n\n要記錄飲食請加上餐別，例如：\n' + prefix + '早餐 ' + food.name + ' 550/17/30/58' + (food.noSave ? ' 不存' : '') + '\n\n傳「說明」可以看所有指令。' };
   }
   const order = date === today ? suggestedMealOrder_() : CONFIG.MEALS;
   return {

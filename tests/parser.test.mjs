@@ -235,3 +235,22 @@ test('管理員指令', () => {
   assert.deepEqual(one('暫停'), { type: 'pause' }, '單獨的暫停是自己');
   assert.deepEqual(one('恢復'), { type: 'resume' });
 });
+
+test('不存：只記錄、不存進食物庫', () => {
+  let c = one('晚餐 朋友煮的咖哩 650/25/30/70 不存');
+  assert.equal(c.type, 'meal');
+  assert.equal(c.food.name, '朋友煮的咖哩');
+  assert.equal(c.food.noSave, true);
+  assert.equal(one('晚餐 不存 朋友煮的咖哩 650/25/30/70').food.name, '朋友煮的咖哩');
+  assert.equal(one('晚餐 朋友煮的咖哩 不存食物庫 650/25/30/70').food.noSave, true);
+  assert.equal(one('晚餐 咖哩 650/25/30/70 不存庫').food.noSave, true);
+  c = one('午餐 便當 700/25/25/90 x2 不存');
+  assert.equal(c.food.multiplier, 2);
+  assert.equal(c.food.noSave, true);
+  assert.equal(one('點心 雞排 熱量550 蛋白30 不存').food.nutrients.kcal, 550);
+  c = one('點心 不存在的蛋糕 300/5/10/40');
+  assert.equal(c.food.name, '不存在的蛋糕');
+  assert.equal(c.food.noSave, undefined);
+  assert.equal(one('咖哩 650/25/30/70 不存').type, 'askMeal');
+  assert.match(one('新增食物 茶葉蛋 70/6/5/1 不存').message, /不能加「不存」/);
+});

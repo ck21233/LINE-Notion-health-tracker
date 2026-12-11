@@ -188,6 +188,7 @@ function parseCommand_(t) {
     const food = parseFoodBody_(m[1]);
     if (!food.name) return { type: 'error', message: '請寫食物名稱，例如：新增食物 茶葉蛋 70/6/5/1' };
     if (!food.nutrients) return { type: 'error', message: '請加上營養數值，例如：新增食物 茶葉蛋 70/6/5/1（熱量/蛋白質/脂肪/碳水）' };
+    if (food.noSave) return { type: 'error', message: '「新增食物」本來就只存進食物庫，不能加「不存」。要記錄但不存，請用：晚餐 ' + food.name + ' 熱量/蛋白/脂肪/碳水 不存' };
     return { type: 'addFood', food };
   }
 
@@ -351,7 +352,8 @@ function parseGoals_(s) {
  *   大腸包小腸 550/17/30/58           （熱量/蛋白/脂肪/碳水[/鈉/纖維/糖]）
  *   大腸包小腸 熱量550 蛋白17 脂肪30 碳水58 鈉950
  *   大腸包小腸 熱量 550 蛋白 17
- * 回傳 { name, multiplier, nutrients|null }
+ *   朋友煮的咖哩 650/25/30/70 不存     （只記錄、不存進食物庫）
+ * 回傳 { name, multiplier, nutrients|null, noSave? }
  */
 function parseFoodBody_(s) {
   // 「489/24.1/ /5.5」斜線兩旁的空白去掉；「茶葉蛋x2」把黏在中文名稱後面的倍數拆開
@@ -375,11 +377,16 @@ function parseFoodBody_(s) {
   const nutrients = {};
   let hasNutrients = false;
   let multiplier = 1;
+  let noSave = false;
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     let m;
 
+    if (NO_SAVE_WORDS_.indexOf(tok) >= 0) {
+      noSave = true;
+      continue;
+    }
     if ((m = tok.match(new RegExp('^[x×*](' + NUM_ + ')$', 'i'))) || (m = tok.match(new RegExp('^(' + NUM_ + ')份$')))) {
       multiplier = parseFloat(m[1]);
       continue;
@@ -419,8 +426,13 @@ function parseFoodBody_(s) {
   }
 
   if (!(multiplier > 0)) multiplier = 1;
-  return { name: nameTokens.join(' '), multiplier, nutrients: hasNutrients ? nutrients : null };
+  const out = { name: nameTokens.join(' '), multiplier, nutrients: hasNutrients ? nutrients : null };
+  if (noSave) out.noSave = true;
+  return out;
 }
+
+// 只記錄、不存進食物庫（規格三）；要是用空白隔開的獨立的詞
+const NO_SAVE_WORDS_ = ['不存', '不存食物庫', '不存庫'];
 
 /** 只填了蛋白質/脂肪/碳水沒填熱量時，用 4/9/4 估算熱量 */
 function completeNutrients_(n) {

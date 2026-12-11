@@ -1238,3 +1238,56 @@ test('名字重複：列出候選按鈕，用 User ID 執行', () => {
   assert.match(lastText(postAs(UID2, { type: 'admin', act: 'resume', target: UID3 })), /按鈕已經失效|看不懂/, '一般使用者不能用管理員按鈕');
   assert.equal(user(UID3).status, 'paused');
 });
+
+// ---------------- 不存（規格三） ----------------
+
+test('不存：只記錄這一餐，食物庫不變；撤銷只刪飲食', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const foods = () => live(ids.food).map((p) => notion.val(p, '食物名稱'));
+  const before = foods().length;
+  const t = lastText(send('晚餐 朋友煮的咖哩 650/25/30/70 不存'));
+  assert.match(t, /晚餐：朋友煮的咖哩/);
+  assert.match(t, /📝 沒有存進食物庫/);
+  assert.doesNotMatch(t, /已存進食物庫/);
+  assert.equal(foods().length, before);
+  assert.equal(live(ids.meal).length, 1);
+  assert.deepEqual(notion.val(live(ids.meal)[0], '估算方式'), { name: '手動輸入' });
+
+  assert.match(lastText(send('撤銷')), /已撤銷：晚餐 朋友煮的咖哩/);
+  assert.equal(live(ids.meal).length, 0);
+  assert.equal(foods().length, before);
+
+  send('晚餐 朋友煮的咖哩 650/25/30/70');
+  assert.ok(foods().includes('朋友煮的咖哩'), '沒寫不存就照舊存');
+});
+
+test('不存：食物庫的食物照常記錄並提示；找不到、沒寫餐別都保留不存', () => {
+  const { send, lastText, live, ids } = setup();
+  let t = lastText(send('早餐 鮪魚飯糰 不存'));
+  assert.match(t, /早餐：鮪魚飯糰/);
+  assert.match(t, /「不存」只對自己輸入營養值的新食物有用/);
+
+  t = lastText(send('晚餐 咖哩 不存'));
+  assert.match(t, /這次不會存進食物庫/);
+  assert.match(t, /晚餐 咖哩 550\/17\/30\/58 不存/);
+
+  const msgs = send('咖哩 650/25/30/70 不存');
+  const texts = msgs[msgs.length - 1].quickReply.items.map((i) => i.action.text);
+  assert.ok(texts.every((x) => / 不存$/.test(x)), JSON.stringify(texts));
+  const before = live(ids.food).length;
+  send(texts[0]);
+  assert.equal(live(ids.food).length, before);
+});
+
+test('不存：數值確認後仍不存；多行只影響寫了的那一行', () => {
+  const { send, lastText, live, ids, notion } = setup();
+  const foods = () => live(ids.food).map((p) => notion.val(p, '食物名稱'));
+  assert.match(lastText(send('晚餐 喜酒 2500/80/120/200 不存')), /確定要記錄嗎/);
+  send('確定');
+  assert.equal(live(ids.meal).length, 1);
+  assert.ok(!foods().includes('喜酒'));
+
+  send('午餐 便當 700/25/25/90 不存\n點心 豆漿 120/8/4/10');
+  assert.ok(!foods().includes('便當'));
+  assert.ok(foods().includes('豆漿'));
+});
