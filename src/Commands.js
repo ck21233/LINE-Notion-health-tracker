@@ -129,6 +129,10 @@ function runCommand_(ctx, cmd, date) {
       return { text: HELP_TEXT };
     case 'whoami':
       return { text: '你的 LINE User ID：\n' + ctx.userId };
+    case 'invite':
+      // 管理員指令：其他人傳了就當作看不懂
+      if (ctx.role !== 'admin') return runCommand_(ctx, { type: 'unknown', text: cmd.text }, date);
+      return inviteCommand_(ctx, cmd);
     case 'summary':
       return {
         text: summaryText_(ctx, date),

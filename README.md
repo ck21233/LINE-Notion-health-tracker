@@ -42,6 +42,7 @@
 | `備註 今天聚餐` | 寫進當天的備註 |
 | `圖表`、`體重圖`、`熱量圖`、`營養圖`、`生活圖` | 回傳 PNG 圖表，預設 30 天，可加天數：`體重圖 90` |
 | `說明` | 顯示所有指令 |
+| `邀請 媽媽`、`邀請 媽媽 共用食物庫` | （管理員）產生 24 小時有效的邀請碼，對方加好友後輸入邀請碼、同意後自動建好他的資料庫，見 [SHARING.md](docs/SHARING.md) |
 
 - 凌晨 4 點前記錄的算前一天（`Config.js` 的 `DAY_START_HOUR` 可改）
 - 明顯打錯的數字會被擋下（例如體重 650），可疑的會先問「確定嗎？」（例如體重兩天差 9 kg、一次喝 2500 ml）；範圍在 `Config.js` 的 `LIMITS` 可改
@@ -67,6 +68,7 @@ src/                 ← 上傳到 Apps Script 的程式（clasp 的 rootDir）
   Parser.js          把訊息解析成指令（純函式，可單元測試）
   Commands.js        各指令的處理邏輯
   Edit.js            修改與刪除：紀錄列表（Flex 卡片／文字）、按鈕（postback）處理
+  Invite.js          邀請碼開通：產生邀請碼、未開通者的對話、同意後建立資料庫
   Store.js           存取層介面（getStore_）與日期工具，指令邏輯只透過它讀寫資料
   StoreNotion.js     存取層的 Notion 實作：每日紀錄／飲食明細／食物庫
   Notion.js          Notion API 工具（依欄位型別自動組值、不存在的欄位自動略過）
@@ -101,4 +103,5 @@ npm run push
 
 - 所有 token、資料庫 ID、使用者名單都放在 Apps Script 的「指令碼屬性」，不在程式碼裡，可以安心放上公開的 GitHub
 - `.clasp.json`（含 scriptId）已加入 `.gitignore`
-- Apps Script 讀不到 HTTP header，無法驗證 LINE 簽章，因此用 Webhook 網址上的 `?key=` 加上 `USERS` 白名單保護
+- Apps Script 讀不到 HTTP header，無法驗證 LINE 簽章，因此用 Webhook 網址上的 `?key=` 加上已開通名單（`user:<ID>`）保護
+- 邀請碼 24 小時過期、只能用一次，同一個 LINE 帳號 1 小時內打錯 5 次就暫停 1 小時；陌生人加好友不會收到自己的 User ID

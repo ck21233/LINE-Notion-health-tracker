@@ -36,6 +36,21 @@ function lineLoading_(userId, seconds) {
   }
 }
 
+/** 使用者的 LINE 顯示名稱；拿不到回傳空字串 */
+function lineDisplayName_(userId) {
+  try {
+    const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/profile/' + encodeURIComponent(userId), {
+      headers: { Authorization: 'Bearer ' + lineToken_() },
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) return '';
+    return String(JSON.parse(res.getContentText()).displayName || '').slice(0, 20);
+  } catch (e) {
+    console.warn(e);
+    return '';
+  }
+}
+
 function textMsg_(text, quickItems) {
   const msg = { type: 'text', text: String(text).slice(0, 4900) };
   if (quickItems && quickItems.length) msg.quickReply = { items: quickItems.slice(0, 13) };

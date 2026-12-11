@@ -39,12 +39,8 @@ function handleEvent_(ev) {
   try {
     const ctx = getUserCtx_(userId);
     if (!ctx) {
-      if (ev.type === 'follow' || ev.type === 'message') {
-        lineReply_(ev.replyToken, [textMsg_(
-          '👋 你好！這個健康紀錄 Bot 還沒幫你開通。\n\n' +
-          '請把下面這串 ID 傳給管理員：\n' + userId
-        )]);
-      }
+      // 還沒開通：輸入邀請碼、同意並開通（Invite.js）
+      lineReply_(ev.replyToken, handleStranger_(ev));
       return;
     }
 

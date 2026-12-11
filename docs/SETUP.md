@@ -62,7 +62,7 @@
 2. 左側「專案設定（齒輪）」→ 勾選「在編輯器中顯示 appsscript.json 資訊清單檔案」
 3. 回到編輯器，把 `src/appsscript.json` 的內容貼進 `appsscript.json`
 4. 依序新增指令碼檔案（「＋」→ 指令碼），名稱和內容對應 `src/` 裡的每個 `.js` 檔：
-   `Config`、`Parser`、`Notion`、`Users`、`Store`、`StoreNotion`、`Line`、`Commands`、`Edit`、`Charts`、`Main`、`Setup`
+   `Config`、`Parser`、`Notion`、`Users`、`Store`、`StoreNotion`、`Line`、`Commands`、`Edit`、`Invite`、`Charts`、`Main`、`Setup`
    （預設的 `程式碼.gs` 可以刪掉）
 
 ### 方式 B：用 clasp 從電腦上傳

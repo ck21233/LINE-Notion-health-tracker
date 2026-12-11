@@ -110,6 +110,12 @@ const CONFIG = {
 
   UNDO_DEPTH: 20,
 
+  // 邀請碼開通
+  INVITE_HOURS: 24, //                                   邀請碼有效時間
+  INVITE_LENGTH: 6,
+  INVITE_CHARS: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', //    去掉容易看錯的 0、O、1、I、L
+  INVITE_MAX_TRIES: 5, //                                1 小時內打錯幾次就暫停 1 小時
+
   // 數值檢查：超出 min／max 直接拒絕（多半是打錯）；超過 warn 或變化太大先問「確定嗎？」
   LIMITS: {
     weight: { min: 20, max: 300, jump: 5, jumpDays: 7 }, // kg；和 7 天內的上一次相差超過 5 kg 要確認

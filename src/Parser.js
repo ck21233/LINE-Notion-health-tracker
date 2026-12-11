@@ -139,6 +139,13 @@ function parseCommand_(t) {
   if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo', word: t };
   if (/^(我的id|id|whoami)$/i.test(t)) return { type: 'whoami' };
 
+  let inv = t.match(/^邀請(?!列表)\s*(.*)$/);
+  if (inv) {
+    const rest = inv[1].trim();
+    const shared = /共用食物庫/.test(rest);
+    return { type: 'invite', name: rest.replace(/共用食物庫/g, '').trim().slice(0, 20), sharedFood: shared, text: t };
+  }
+
   const edit = parseEdit_(t);
   if (edit) return edit;
 

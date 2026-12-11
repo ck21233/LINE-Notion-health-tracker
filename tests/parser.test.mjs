@@ -196,3 +196,11 @@ test('修改與刪除的文字指令', () => {
   assert.deepEqual(one('列表 文字'), { type: 'listMode', mode: 'text' });
   assert.deepEqual(one('列表卡片模式'), { type: 'listMode', mode: 'card' });
 });
+
+test('邀請指令', () => {
+  assert.deepEqual(one('邀請'), { type: 'invite', name: '', sharedFood: false, text: '邀請' });
+  assert.deepEqual(one('邀請 媽媽'), { type: 'invite', name: '媽媽', sharedFood: false, text: '邀請 媽媽' });
+  assert.deepEqual(one('邀請 媽媽 共用食物庫'), { type: 'invite', name: '媽媽', sharedFood: true, text: '邀請 媽媽 共用食物庫' });
+  assert.equal(one('邀請 共用食物庫').name, '');
+  assert.notEqual(one('邀請列表').type, 'invite');
+});

@@ -190,12 +190,13 @@ test('圖表：資料不足與正常產生', () => {
   assert.match(lastText(msgs), /睡眠|😴 還沒有紀錄/);
 });
 
-test('未開通的使用者會收到自己的 ID；webhook key 錯誤會被忽略', () => {
+test('未開通的使用者不會主動收到自己的 ID；webhook key 錯誤會被忽略', () => {
   const { app } = setup();
   app.lineCalls.length = 0;
   const ev = (uid) => JSON.stringify({ events: [{ type: 'message', replyToken: 'rt', source: { type: 'user', userId: uid }, message: { type: 'text', text: '今天' } }] });
   app.run(`doPost(${JSON.stringify({ parameter: { key: 'secret' }, postData: { contents: ev('Ustranger') } })})`);
-  assert.match(app.lineCalls[0].body.messages[0].text, /Ustranger/);
+  assert.doesNotMatch(app.lineCalls[0].body.messages[0].text, /Ustranger/);
+  assert.match(app.lineCalls[0].body.messages[0].text, /請輸入管理員給你的 6 碼邀請碼/);
 
   app.lineCalls.length = 0;
   app.run(`doPost(${JSON.stringify({ parameter: { key: 'wrong' }, postData: { contents: ev(UID) } })})`);
@@ -724,4 +725,184 @@ test('最後使用日期：同一天只寫一次', () => {
   send('說明');
   assert.equal(writes, 1);
   assert.equal(JSON.parse(app.props['user:' + UID]).lastActiveAt, '2026-12-09');
+});
+
+// ---------------- 邀請碼開通 ----------------
+
+function setupInvite() {
+  const s = setup();
+  s.send('說明'); // 舊 USERS 轉換，UID 成為管理員
+  const parent = s.notion.addPage('家人的健康紀錄');
+  s.app.props.USERS_PARENT_PAGE = 'https://www.notion.so/ws/Family-' + parent.id.replace(/-/g, '');
+  s.app.props.DATA_OWNER_NAME = '小華';
+  const ev = (uid, event) => {
+    s.app.lineCalls.length = 0;
+    s.app.run(`doPost(${JSON.stringify({
+      parameter: { key: 'secret' },
+      postData: { contents: JSON.stringify({ events: [Object.assign({ webhookEventId: Math.random().toString(), replyToken: 'rt', source: { type: 'user', userId: uid } }, event)] }) },
+    })})`);
+    const reply = s.app.lineCalls.find((c) => c.url.endsWith('/message/reply'));
+    return reply ? reply.body.messages : [];
+  };
+  const textAs = (uid, text) => ev(uid, { type: 'message', message: { type: 'text', text } });
+  const postAs = (uid, data) => ev(uid, { type: 'postback', postback: { data: JSON.stringify(data) } });
+  const followAs = (uid) => ev(uid, { type: 'follow' });
+  const invite = (text) => s.send(text || '邀請 媽媽')[0].text.match(/邀請碼：(\w+)/)[1];
+  const user = (uid) => JSON.parse(s.app.props['user:' + uid] || 'null');
+  const childDbs = (pageId) => Object.values(s.notion.dbs).filter((d) => d.parentPage === pageId.replace(/-/g, ''));
+  const childPages = () => Object.values(s.notion.pages).filter((p) => p.parent.type === 'page_id' && p.parent.page_id.replace(/-/g, '') === parent.id.replace(/-/g, ''));
+  return Object.assign(s, { parent, textAs, postAs, followAs, invite, user, childDbs, childPages });
+}
+
+test('邀請碼：格式、有效期限、轉傳訊息、加好友連結', () => {
+  const { send, app } = setupInvite();
+  const codes = app.run('Array.from({ length: 300 }, () => newInviteCode_())');
+  assert.ok(codes.every((c) => /^[A-HJKMNP-Z2-9]{6}$/.test(c)), '只用不容易看錯的字元');
+  assert.ok(new Set(codes).size > 290);
+
+  app.props['invite:OLDOLD'] = JSON.stringify({ name: '舊的', createdBy: UID, expiresAt: NOON - 1 });
+  let msgs = send('邀請 媽媽');
+  const code = msgs[0].text.match(/邀請碼：(\w+)/)[1];
+  assert.match(msgs[0].text, /24 小時內有效，到 12\/9 12:00，只能用一次/);
+  assert.match(msgs[0].text, /給「媽媽」用/);
+  assert.match(msgs[0].text, /BOT_BASIC_ID/);
+  assert.equal(msgs[1].text, '請加健康紀錄 Bot 好友，然後輸入邀請碼：' + code);
+  const inv = JSON.parse(app.props['invite:' + code]);
+  assert.equal(inv.name, '媽媽');
+  assert.equal(inv.createdBy, UID);
+  assert.equal(inv.expiresAt, NOON + 24 * 3600000);
+  assert.equal(inv.sharedFood, false);
+  assert.equal(app.props['invite:OLDOLD'], undefined, '產生新邀請碼時清掉過期的');
+
+  app.props.BOT_BASIC_ID = '@abc1234';
+  msgs = send('邀請');
+  assert.match(msgs[0].text, /開通時會用對方的 LINE 名稱/);
+  assert.match(msgs[1].text, /https:\/\/line\.me\/R\/ti\/p\/%40abc1234\n加好友後輸入邀請碼：\w{6}/);
+});
+
+test('邀請碼：只有管理員能產生；沒設定上層頁面會提醒', () => {
+  const { send, lastText, textAs, app, ids } = setupInvite();
+  app.run(`saveUser_('${UID2}', { name: '阿明', role: 'member', daily: '${ids.daily}', meal: '${ids.meal}', food: '${ids.food}' })`);
+  assert.match(lastText(textAs(UID2, '邀請 朋友')), /看不懂「邀請 朋友」/);
+  assert.ok(!Object.keys(app.props).some((k) => k.startsWith('invite:')));
+
+  app.props.USERS_PARENT_PAGE = 'ffffffffffffffffffffffffffffffff';
+  assert.match(lastText(send('邀請')), /讀不到 USERS_PARENT_PAGE/);
+  delete app.props.USERS_PARENT_PAGE;
+  assert.match(lastText(send('邀請')), /請先在指令碼屬性新增 USERS_PARENT_PAGE/);
+});
+
+test('未開通的人：打招呼、我的id、打錯 5 次鎖 1 小時', () => {
+  const { textAs, followAs, invite, app } = setupInvite();
+  const code = invite();
+  assert.match(followAs(UID2)[0].text, /請輸入管理員給你的 6 碼邀請碼[\s\S]*請向 Bot 管理員要一組/);
+  app.props.SETUP_GUIDE_URL = 'https://example.com/setup';
+  assert.match(textAs(UID2, '你好')[0].text, /可以自己架一個：\nhttps:\/\/example.com\/setup/);
+  assert.match(textAs(UID2, '我的id')[0].text, new RegExp(UID2));
+
+  const wrong = code === 'AAAAAA' ? 'BBBBBB' : 'AAAAAA';
+  assert.match(textAs(UID2, wrong)[0].text, /還可以再試 4 次/);
+  for (let i = 0; i < 3; i++) textAs(UID2, wrong);
+  assert.match(textAs(UID2, wrong)[0].text, /打錯太多次了，請 1 小時後再試/);
+  assert.match(textAs(UID2, code)[0].text, /打錯太多次/, '鎖住時正確的碼也不接受');
+  assert.match(textAs(UID3, code)[0].text, /開通前請先看一下/, '別人不受影響');
+  app.clock.now += 61 * 60000;
+  assert.match(textAs(UID2, code)[0].text, /開通前請先看一下/);
+});
+
+test('輸入邀請碼：告知內容與同意按鈕；小寫、空白也可以', () => {
+  const { textAs, invite } = setupInvite();
+  const code = invite();
+  const msg = textAs(UID2, ' ' + code.slice(0, 3).toLowerCase() + ' ' + code.slice(3) + ' ')[0];
+  assert.match(msg.text, /健康紀錄會存在小華的 Notion\n• 小華看得到你的紀錄/);
+  assert.match(msg.text, /匯出[\s\S]*刪除我的資料[\s\S]*自己架一個/);
+  assert.doesNotMatch(msg.text, /共用/);
+  const actions = msg.quickReply.items.map((i) => i.action);
+  assert.deepEqual(actions.map((a) => a.label), ['✅ 同意並開通', '🔧 我想自己架']);
+  assert.deepEqual(JSON.parse(actions[0].data), { type: 'join', code });
+});
+
+test('同意並開通：建立頁面與三個資料庫、寫入名單、邀請碼作廢，馬上可以記錄', () => {
+  const { textAs, postAs, invite, user, childDbs, childPages, notion, ids, app, live } = setupInvite();
+  const code = invite('邀請 媽媽');
+  const msgs = postAs(UID2, { type: 'join', code });
+  assert.match(msgs[0].text, /🎉 開通完成，媽媽！/);
+  assert.ok(app.lineCalls.some((c) => c.url.endsWith('/chat/loading/start')), '建立時顯示載入動畫');
+
+  const pages = childPages();
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].title, '媽媽 的健康紀錄');
+  const dbs = childDbs(pages[0].id);
+  assert.deepEqual(dbs.map((d) => d.title).sort(), ['每日健康紀錄', '食物庫', '飲食明細'].sort());
+
+  const u = user(UID2);
+  assert.equal(u.name, '媽媽');
+  assert.equal(u.role, 'member');
+  assert.equal(u.status, 'active');
+  assert.equal(u.page, pages[0].id.replace(/-/g, ''));
+  assert.equal(u.invitedBy, UID);
+  assert.equal(u.sharedFood, false);
+  assert.ok(u.consentAt && u.createdAt);
+  assert.equal(u.notionToken, undefined);
+  assert.equal(app.props['invite:' + code], undefined);
+
+  // 用新的資料庫記錄，不會寫到管理員的資料庫
+  const t = textAs(UID2, '早餐 茶葉蛋 70/6/5/1')[0].text;
+  assert.match(t, /早餐：茶葉蛋/);
+  const myMeal = dbs.find((d) => d.title === '飲食明細');
+  assert.equal(Object.values(notion.pages).filter((p) => p.dbId === myMeal.id.replace(/-/g, '')).length, 1);
+  assert.equal(live(ids.meal).length, 0);
+  assert.match(textAs(UID2, '今天')[0].text, /茶葉蛋/);
+
+  assert.match(postAs(UID2, { type: 'join', code })[0].text, /已經開通了/);
+  assert.match(textAs(UID3, code)[0].text, /邀請碼不對，或已經過期、用過了/);
+});
+
+test('沒給名字用 LINE 名稱；共用食物庫只建兩個資料庫', () => {
+  const { textAs, postAs, invite, user, childDbs, childPages, ids } = setupInvite();
+  const code = invite('邀請 共用食物庫');
+  assert.match(textAs(UID2, code)[0].text, /食物庫是和小華共用的/);
+  assert.match(postAs(UID2, { type: 'join', code })[0].text, /開通完成，小明！/);
+  const u = user(UID2);
+  assert.equal(u.food, ids.food);
+  assert.equal(u.sharedFood, true);
+  assert.deepEqual(childDbs(childPages()[0].id).map((d) => d.title).sort(), ['每日健康紀錄', '飲食明細'].sort());
+  assert.match(textAs(UID2, '早餐 鮪魚飯糰')[0].text, /早餐：鮪魚飯糰/, '可以直接用共用食物庫的食物');
+});
+
+test('開通失敗：封存建到一半的頁面，邀請碼保留，可以再按一次', () => {
+  const { postAs, invite, user, childDbs, childPages, notion, app } = setupInvite();
+  const code = invite();
+  notion.failures.push({ method: 'patch', re: /^\/databases\// });
+  const msg = postAs(UID2, { type: 'join', code })[0];
+  assert.match(msg.text, /開通失敗了[\s\S]*請再按一次「同意並開通」/);
+  assert.equal(JSON.parse(msg.quickReply.items[0].action.data).code, code);
+  assert.equal(user(UID2), null);
+  const first = childPages()[0];
+  assert.equal(first.archived, true);
+  assert.ok(childDbs(first.id).every((d) => d.archived));
+  const inv = JSON.parse(app.props['invite:' + code]);
+  assert.equal(inv.claimedBy, undefined);
+
+  assert.match(postAs(UID2, { type: 'join', code })[0].text, /開通完成/);
+  assert.equal(childPages().filter((p) => !p.archived).length, 1);
+});
+
+test('開通中：同一組碼不會被另一人搶用；過期、自己架', () => {
+  const { textAs, postAs, invite, app, user } = setupInvite();
+  const code = invite();
+  const inv = JSON.parse(app.props['invite:' + code]);
+  app.props['invite:' + code] = JSON.stringify(Object.assign(inv, { claimedBy: UID2, claimedAt: NOON }));
+  assert.match(postAs(UID2, { type: 'join', code })[0].text, /正在幫你開通/);
+  assert.match(postAs(UID3, { type: 'join', code })[0].text, /已經有人在使用了/);
+  app.clock.now += 6 * 60000;
+  assert.match(postAs(UID3, { type: 'join', code })[0].text, /開通完成/, '佔用超過 5 分鐘就釋放');
+
+  const code2 = invite();
+  app.props.SETUP_GUIDE_URL = 'https://example.com/setup';
+  assert.match(postAs(UID2, { type: 'selfHost' })[0].text, /教學在這裡：\nhttps:\/\/example.com\/setup/);
+  assert.ok(app.props['invite:' + code2], '選擇自己架不會作廢邀請碼');
+  app.clock.now += 25 * 3600000;
+  assert.match(postAs(UID2, { type: 'join', code: code2 })[0].text, /已經過期或用過了/);
+  assert.equal(user(UID2), null);
 });

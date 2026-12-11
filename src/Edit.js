@@ -16,6 +16,8 @@ function handlePostback_(ctx, data) {
   } catch (e) {
     cmd = null;
   }
+  if (cmd && cmd.type === 'join') return [textMsg_('✅ 你已經開通了，直接開始記錄吧！', defaultQuick_())];
+  if (cmd && cmd.type === 'selfHost') return [textMsg_(selfHostText_(), defaultQuick_())];
   if (!cmd || POSTBACK_TYPES_.indexOf(cmd.type) < 0) {
     return [textMsg_('這個按鈕已經失效了，請重新操作', defaultQuick_())];
   }

@@ -130,6 +130,24 @@ function setupCreateDatabases() {
   const parent = normalizeNotionId_(props.getProperty('SETUP_PARENT_PAGE'));
   if (!parent) throw new Error('請先在指令碼屬性填 SETUP_PARENT_PAGE（Notion 頁面網址）');
   const token = props.getProperty('SETUP_NOTION_TOKEN') || props.getProperty('NOTION_TOKEN');
+  const dbs = createHealthDatabases_(token, parent);
+
+  const entry = { name: '（名字）', role: 'member', status: 'active', daily: dbs.daily, meal: dbs.meal, food: dbs.food };
+  if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';
+  console.log('✅ 三個資料庫都建好了！新增一個指令碼屬性：\n' +
+    '  屬性：user:換成對方的LINE_User_ID\n' +
+    '  值：' + JSON.stringify(entry) +
+    '\n\n（name 換成名字）完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
+}
+
+/**
+ * 在 Notion 頁面 parentPageId 底下建立三個資料庫（含關聯與加總），回傳 { daily, meal, food } 的 ID。
+ * opts.foodDb：共用既有的食物庫，不另外建立。
+ * setupCreateDatabases 和邀請碼開通都用這個。
+ */
+function createHealthDatabases_(token, parentPageId, opts) {
+  opts = opts || {};
+  const parent = parentPageId;
   const create = (title, properties) => notionFetch_(token, 'post', '/databases', {
     parent: { type: 'page_id', page_id: parent },
     title: [{ type: 'text', text: { content: title } }],
@@ -139,12 +157,15 @@ function setupCreateDatabases() {
   const first = (x) => [].concat(x)[0];
   const num = { number: { format: 'number' } };
 
-  const foodProps = { 食物名稱: { title: {} }, 分類: { select: { options: [] } } };
-  CONFIG.NUTRIENTS.forEach((n) => (foodProps[first(n.food)] = num));
-  foodProps['品牌'] = { rich_text: {} };
-  foodProps['重量(g)'] = num;
-  foodProps['資料來源'] = { url: {} };
-  const food = create('食物庫', foodProps);
+  let foodId = opts.foodDb || null;
+  if (!foodId) {
+    const foodProps = { 食物名稱: { title: {} }, 分類: { select: { options: [] } } };
+    CONFIG.NUTRIENTS.forEach((n) => (foodProps[first(n.food)] = num));
+    foodProps['品牌'] = { rich_text: {} };
+    foodProps['重量(g)'] = num;
+    foodProps['資料來源'] = { url: {} };
+    foodId = create('食物庫', foodProps).id;
+  }
 
   const dailyProps = { Title: { title: {} } };
   dailyProps[first(CONFIG.DAILY.date)] = { date: {} };
@@ -178,10 +199,5 @@ function setupCreateDatabases() {
   });
   notionFetch_(token, 'patch', '/databases/' + daily.id, { properties: rollups });
 
-  const entry = { name: '（名字）', role: 'member', status: 'active', daily: daily.id, meal: meal.id, food: food.id };
-  if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';
-  console.log('✅ 三個資料庫都建好了！新增一個指令碼屬性：\n' +
-    '  屬性：user:換成對方的LINE_User_ID\n' +
-    '  值：' + JSON.stringify(entry) +
-    '\n\n（name 換成名字）完成後可以刪掉 SETUP_PARENT_PAGE／SETUP_NOTION_TOKEN。');
+  return { daily: daily.id, meal: meal.id, food: foodId };
 }
