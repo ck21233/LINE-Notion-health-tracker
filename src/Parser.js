@@ -74,7 +74,9 @@ function parseLine(line) {
   if (/^(說明|help|指令|使用說明|教學|\?)$/i.test(t)) return { type: 'help' };
   if (/^(今天|今日|小結|今日小結|總結)$/.test(t)) return { type: 'summary', offset: 0 };
   if (/^(昨天|昨日)$/.test(t)) return { type: 'summary', offset: -1 };
-  if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo' };
+  if (/^(確定|確認|確定記錄|ok|yes)$/i.test(t)) return { type: 'confirm' };
+  if (/^(取消確認|不要|算了|no)$/i.test(t)) return { type: 'cancelConfirm' };
+  if (/^(撤銷|撤回|復原|取消|undo|刪除上一筆)$/i.test(t)) return { type: 'undo', word: t };
   if (/^(我的id|id|whoami)$/i.test(t)) return { type: 'whoami' };
   if (/^(圖表|圖|chart)$/i.test(t)) return { type: 'chartMenu' };
 

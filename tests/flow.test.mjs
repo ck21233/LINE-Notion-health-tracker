@@ -243,3 +243,56 @@ test('撤銷備註會還原成原本的內容', () => {
   send('撤銷');
   assert.equal(notion.val(day, '備註'), '');
 });
+
+// 待確認動作：用「備註」暫時模擬一個需要確認的指令（規格一第 5 節的數值檢查會真正用到）
+function setupConfirm() {
+  const s = setup();
+  s.app.run(`
+    const realRunCommand = runCommand_;
+    runCommand_ = function (ctx, cmd, date) {
+      if (cmd.type === 'note' && !cmd.confirmed) return { text: '🤔 確定要加備註嗎？', confirm: { cmd: cmd, date: date } };
+      return realRunCommand(ctx, cmd, date);
+    };
+  `);
+  const note = () => {
+    const day = s.live(s.ids.daily)[0];
+    return day ? s.notion.val(day, '備註') : null;
+  };
+  return Object.assign(s, { note });
+}
+
+test('待確認動作：回「確定」才執行', () => {
+  const { send, lastText, note } = setupConfirm();
+  const msgs = send('備註 聚餐');
+  assert.match(lastText(msgs), /確定要加備註/);
+  assert.deepEqual(msgs[0].quickReply.items.map((i) => i.action.text), ['確定', '取消確認']);
+  assert.ok(!note());
+  assert.match(lastText(send('確定')), /已加入備註：聚餐/);
+  assert.equal(note(), '聚餐');
+  assert.match(lastText(send('確定')), /沒有需要確認的動作/);
+});
+
+test('待確認動作：「取消」是取消確認，不會撤銷上一筆', () => {
+  const { send, lastText, live, ids, note } = setupConfirm();
+  send('早餐 鮪魚飯糰');
+  send('備註 聚餐');
+  assert.match(lastText(send('取消')), /已取消/);
+  assert.equal(live(ids.meal).length, 1, '早餐還在');
+  assert.ok(!note());
+  // 沒有待確認動作時，「取消」仍然是撤銷
+  assert.match(lastText(send('取消')), /已撤銷：早餐 鮪魚飯糰/);
+  assert.match(lastText(send('取消確認')), /沒有需要確認的動作/);
+});
+
+test('待確認動作：傳其他指令就放棄；超過時間就失效', () => {
+  const { send, lastText, app, note } = setupConfirm();
+  send('備註 聚餐');
+  send('水 500');
+  assert.match(lastText(send('確定')), /沒有需要確認的動作/);
+  assert.ok(!note());
+
+  send('備註 喝酒');
+  app.clock.now += 11 * 60000;
+  assert.match(lastText(send('確定')), /超過 10 分鐘/);
+  assert.ok(!note());
+});

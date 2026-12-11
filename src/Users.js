@@ -82,3 +82,35 @@ function popUndo_(userId) {
     lock.releaseLock();
   }
 }
+
+/**
+ * 待確認動作：需要「先問、再做」的指令（例如可疑的數值），先存起來等使用者回「確定」。
+ * 每人同一時間只有一個，新的覆蓋舊的；CONFIRM_MINUTES 分鐘後失效。
+ * pending = { cmd: 解析後的指令（已標記 confirmed）, date: 記錄日期 }
+ */
+function setPending_(userId, pending) {
+  const value = Object.assign({}, pending, { expiresAt: Date.now() + CONFIG.CONFIRM_MINUTES * 60000 });
+  CacheService.getScriptCache().put('confirm:' + userId, JSON.stringify(value), CONFIG.CONFIRM_MINUTES * 60);
+}
+
+function getPending_(userId) {
+  const raw = CacheService.getScriptCache().get('confirm:' + userId);
+  if (!raw) return null;
+  const p = JSON.parse(raw);
+  if (!(p.expiresAt > Date.now())) {
+    clearPending_(userId);
+    return null;
+  }
+  return p;
+}
+
+/** 取出並刪除待確認動作 */
+function takePending_(userId) {
+  const p = getPending_(userId);
+  if (p) clearPending_(userId);
+  return p;
+}
+
+function clearPending_(userId) {
+  CacheService.getScriptCache().remove('confirm:' + userId);
+}

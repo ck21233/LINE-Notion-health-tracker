@@ -33,8 +33,15 @@ const HELP_TEXT = [
 
 /** 處理一整則文字訊息，回傳要回覆的 LINE 訊息陣列 */
 function handleText_(ctx, text) {
-  const cmds = parseMessage(text);
+  let cmds = parseMessage(text);
   if (!cmds.length) return [textMsg_(HELP_TEXT, defaultQuick_())];
+
+  // 有待確認動作時，單獨一句「取消」是取消確認，不是撤銷上一筆
+  if (cmds.length === 1 && cmds[0].type === 'undo' && cmds[0].word === '取消' && getPending_(ctx.userId)) {
+    cmds = [{ type: 'cancelConfirm' }];
+  }
+  // 傳了「確定／取消」以外的指令，就放棄還在等確認的動作
+  if (!cmds.every((c) => c.type === 'confirm' || c.type === 'cancelConfirm')) clearPending_(ctx.userId);
 
   const today = logicalDate_(0);
   const texts = [];
@@ -51,6 +58,10 @@ function handleText_(ctx, text) {
       r = { text: '⚠️ ' + (err && err.message ? err.message : err) };
     }
     if (r.text) texts.push(r.text);
+    if (r.confirm) {
+      setPending_(ctx.userId, { cmd: Object.assign({}, r.confirm.cmd, { confirmed: true }), date: r.confirm.date });
+      r.quick = confirmQuick_();
+    }
     if (r.images) r.images.forEach((u) => images.push(u));
     if (r.quick) quick = r.quick;
     if (r.logged) logged.push(r.logged);
@@ -80,6 +91,10 @@ function runCommand_(ctx, cmd, today) {
       return { text: summaryText_(ctx, logicalDate_(cmd.offset)), quick: defaultQuick_() };
     case 'undo':
       return undo_(ctx);
+    case 'confirm':
+      return runPending_(ctx);
+    case 'cancelConfirm':
+      return takePending_(ctx.userId) ? { text: '👌 已取消，沒有記錄' } : { text: '沒有需要確認的動作' };
     case 'showGoals':
       return { text: goalsText_(getGoals_(ctx.userId)) };
     case 'setGoals':
@@ -108,6 +123,22 @@ function runCommand_(ctx, cmd, today) {
     default:
       return { text: '🤔 看不懂「' + cmd.text + '」\n傳「說明」可以看所有指令。' };
   }
+}
+
+// ---------- 待確認動作 ----------
+
+/**
+ * 指令處理函式回傳 { text, confirm: { cmd, date } } 時，handleText_ 會把 cmd 存成待確認動作，
+ * 並附上「確定／取消」按鈕；使用者回「確定」就用 confirmed: true 再執行一次（跳過檢查）。
+ */
+function confirmQuick_() {
+  return [qr_('✅ 確定', '確定'), qr_('❌ 取消', '取消確認')];
+}
+
+function runPending_(ctx) {
+  const p = takePending_(ctx.userId);
+  if (!p) return { text: '沒有需要確認的動作（超過 ' + CONFIG.CONFIRM_MINUTES + ' 分鐘就會失效，請重新輸入）' };
+  return runCommand_(ctx, p.cmd, p.date);
 }
 
 // ---------- 飲食 ----------

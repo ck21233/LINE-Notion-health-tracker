@@ -71,6 +71,10 @@ test('其他指令', () => {
   assert.equal(one('今天').type, 'summary');
   assert.equal(one('昨天').offset, -1);
   assert.equal(one('撤銷').type, 'undo');
+  assert.deepEqual(one('取消'), { type: 'undo', word: '取消' });
+  assert.equal(one('確定').type, 'confirm');
+  assert.equal(one('ＯＫ').type, 'confirm');
+  assert.equal(one('取消確認').type, 'cancelConfirm');
   assert.equal(one('說明').type, 'help');
   assert.equal(one('圖表').type, 'chartMenu');
   assert.deepEqual(one('體重圖'), { type: 'chart', kind: 'weight', days: 30 });

@@ -105,4 +105,7 @@ const CONFIG = {
   },
 
   UNDO_DEPTH: 20,
+
+  // 「確定／取消」待確認動作的有效時間（分鐘）
+  CONFIRM_MINUTES: 10,
 };
