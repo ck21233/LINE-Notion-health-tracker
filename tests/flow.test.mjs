@@ -1039,3 +1039,93 @@ test('刪除我的資料：Notion 失敗時帳號保留', () => {
   assert.match(textAs(UID2, '確認刪除')[0].text, /刪除 Notion 資料時失敗了[\s\S]*帳號和資料都還在/);
   assert.ok(user(UID2));
 });
+
+// ---------------- 匯出 ----------------
+
+function exportLinks(text) {
+  return [...text.matchAll(/(https:\/\/\S+)\?export=([A-Za-z0-9]+)&file=(\w+)/g)].map((m) => ({ base: m[1], token: m[2], file: m[3] }));
+}
+
+function download(app, token, file) {
+  return app.run(`doGet({ parameter: { export: ${JSON.stringify(token)}, file: ${JSON.stringify(file)} } })`);
+}
+
+test('匯出：選單與單一項目的連結', () => {
+  const { send, lastText, app } = setup();
+  const menu = send('匯出');
+  assert.deepEqual(menu[0].quickReply.items.map((i) => i.action.text), ['匯出 飲食', '匯出 每日', '匯出 食物庫', '匯出 全部']);
+
+  const t = lastText(send('匯出 飲食'));
+  assert.match(t, /飲食明細已準備好\n（10 分鐘內有效/);
+  const links = exportLinks(t);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].base, 'https://script.google.com/macros/s/FAKE/exec');
+  assert.equal(links[0].token.length, 32);
+  assert.equal(links[0].file, 'meals');
+  assert.doesNotMatch(t, /secret/, '連結不能帶 WEBHOOK_KEY');
+
+  app.props.WEB_APP_URL = 'https://script.google.com/macros/s/MINE/exec?foo=1';
+  assert.equal(exportLinks(lastText(send('匯出 全部'))).map((l) => l.base + '|' + l.file).join(), [
+    'https://script.google.com/macros/s/MINE/exec|meals',
+    'https://script.google.com/macros/s/MINE/exec|daily',
+    'https://script.google.com/macros/s/MINE/exec|foods',
+  ].join());
+});
+
+test('匯出：飲食明細 CSV（BOM、中文標題、份量、跳脫、防公式）', () => {
+  const { send, lastText, app, notion, ids } = setup();
+  send('早餐 鮪魚飯糰 x2');
+  app.clock.now -= 86400000;
+  send('點心 雞排, "大" 300/20/15/20');
+  app.clock.now += 86400000;
+  notion.createPage(ids.meal, { '吃了啥?': { title: [{ text: { content: '=HYPERLINK("x")' } }] }, 日期: { date: { start: '2026-12-01' } } });
+
+  const { token } = exportLinks(lastText(send('匯出 飲食')))[0];
+  const out = download(app, token, 'meals');
+  assert.equal(out.mime, 'text/csv');
+  assert.equal(out.file, 'health-meals-20261208.csv');
+  assert.ok(out.text.startsWith('\uFEFF日期,餐別,食物,份量,熱量 (kcal),蛋白質 (g),脂肪 (g),碳水 (g),鈉 (mg)'));
+  const lines = out.text.slice(1).trim().split('\r\n');
+  assert.equal(lines.length, 4);
+  assert.match(lines[1], /^2026-12-01,,"'=HYPERLINK\(""x""\)",1,/);
+  assert.match(lines[2], /^2026-12-07,點心,"雞排, ""大""",1,300,20,15,20,/);
+  assert.match(lines[3], /^2026-12-08,早餐,鮪魚飯糰,2,386,10.2,1.8,65.8,402/);
+});
+
+test('匯出：每日紀錄與食物庫；代碼只能下載選過的項目、10 分鐘後失效', () => {
+  const { send, lastText, app } = setup();
+  send('體重 65.5\n水 500\n備註 聚餐');
+  const { token } = exportLinks(lastText(send('匯出 每日')))[0];
+  const daily = download(app, token, 'daily').text.slice(1).trim().split('\r\n');
+  assert.equal(daily[0], '日期,體重 (kg),體脂 (%),飲水 (ml),睡眠 (小時),運動 (分鐘),備註');
+  assert.equal(daily[1], '2026-12-08,65.5,,500,,,聚餐');
+
+  assert.match(download(app, token, 'meals').text, /連結已失效/, '只選了每日紀錄');
+  assert.match(download(app, token, 'nope').text, /連結已失效/);
+  assert.match(download(app, 'short', 'daily').text, /連結不正確/);
+
+  const food = exportLinks(lastText(send('匯出 食物庫')))[0];
+  const foods = download(app, food.token, 'foods').text.slice(1).trim().split('\r\n');
+  assert.equal(foods[0].split(',')[0], '名稱');
+  assert.deepEqual(foods.slice(1).map((l) => l.split(',')[0]), ['大蒜雞胸肉', '湖鹽雞胸肉', '鮪魚飯糰']);
+
+  app.clock.now += 11 * 60000;
+  assert.match(download(app, token, 'daily').text, /連結已失效/);
+});
+
+test('匯出：每個人只拿得到自己的資料；共用食物庫會提醒；暫停中也能匯出', () => {
+  const s = setupInvite();
+  const { send, textAs, app } = s;
+  send('早餐 鮪魚飯糰');
+  joined(s, '邀請 媽媽 共用食物庫');
+  textAs(UID2, '午餐 大蒜雞胸肉');
+  textAs(UID2, '暫停');
+  const t = textAs(UID2, '匯出 全部')[0].text;
+  assert.match(t, /你的食物庫是共用的/);
+  const links = exportLinks(t);
+  const meals = download(app, links[0].token, 'meals').text;
+  assert.match(meals, /大蒜雞胸肉/);
+  assert.doesNotMatch(meals, /鮪魚飯糰/, '看不到管理員的飲食');
+  assert.match(lastText(send('匯出 食物庫')), /你的食物庫是共用的/, '被共用的一方也會提醒');
+  function lastText(msgs) { return msgs[msgs.length - 1].text; }
+});

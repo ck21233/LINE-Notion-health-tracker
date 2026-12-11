@@ -15,6 +15,7 @@ function notionStore_(ctx) {
     canWriteDay: (key) => canWriteDay_(ctx, key),
     updateDay: (date, patch) => updateDay_(ctx, date, patch),
     daysInRange: (start, end) => dailyInRange_(ctx, start, end),
+    allDays: () => allDays_(ctx),
     lastDayWith: (key, beforeDate) => lastDailyWith_(ctx, key, beforeDate),
 
     // ---------- 飲食明細 ----------
@@ -22,10 +23,12 @@ function notionStore_(ctx) {
     getMeal: (id) => getMeal_(ctx, id),
     updateMeal: (id, patch) => updateMeal_(ctx, id, patch),
     mealsInRange: (start, end) => mealsInRange_(ctx, start, end),
+    allMeals: () => allMeals_(ctx),
     archiveMeal: (id, archived) => notionArchivePage_(ctx, id, archived),
 
     // ---------- 食物庫 ----------
     findFoods: (name, mode) => findFoods_(ctx, name, mode),
+    allFoods: () => allFoods_(ctx),
     createFood: (name, nutrients) => createFood_(ctx, name, nutrients),
     archiveFood: (id, archived) => notionArchivePage_(ctx, id, archived),
 
@@ -337,4 +340,28 @@ function restoreLegacyProps_(ctx, a) {
     if (v !== undefined) props[c.field] = v;
   });
   notionUpdatePage_(ctx, a.page, props);
+}
+
+// ---------- 匯出用：讀取全部 ----------
+
+// 最多讀幾頁（每頁 100 筆）
+const EXPORT_MAX_PAGES_ = 100;
+
+function allDays_(ctx) {
+  const dateProp = resolveProp_(getSchema_(ctx, ctx.dailyDb), CONFIG.DAILY.date);
+  const pages = notionQuery_(ctx, ctx.dailyDb, dateProp ? { sorts: [{ property: dateProp, direction: 'ascending' }] } : {}, EXPORT_MAX_PAGES_);
+  return pages.map(toDaily_);
+}
+
+function allMeals_(ctx) {
+  const schema = getSchema_(ctx, ctx.mealDb);
+  const dateProp = resolveProp_(schema, CONFIG.MEAL.date);
+  const pages = notionQuery_(ctx, ctx.mealDb, dateProp ? { sorts: [{ property: dateProp, direction: 'ascending' }] } : {}, EXPORT_MAX_PAGES_);
+  return pages.map((p) => toMeal_(p, schema));
+}
+
+function allFoods_(ctx) {
+  const schema = getSchema_(ctx, ctx.foodDb);
+  const pages = notionQuery_(ctx, ctx.foodDb, { sorts: [{ property: schema.title, direction: 'ascending' }] }, EXPORT_MAX_PAGES_);
+  return pages.map((p) => toFood_(p, schema));
 }

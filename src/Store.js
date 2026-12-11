@@ -9,6 +9,7 @@
  *     canWriteDay(key)             這個欄位能不能寫（資料庫裡有沒有對應的欄位）
  *     updateDay(date, patch)       寫入 { water: 800 }，null 代表清空；那天沒有紀錄就建立。回傳寫入的 key
  *     daysInRange(start, end)      期間內的每日紀錄（依日期排序）
+ *     allDays()                    全部的每日紀錄（匯出用）
  *     lastDayWith(key, before)     before 之前最近一次有填 key 的紀錄
  *   飲食明細
  *     createMeal(m)                m = { name, meal, date, nutrients, method, multiplier, note }，回傳 ID
@@ -16,9 +17,11 @@
  *                                  不是這個人的飲食明細就回傳 null
  *     updateMeal(id, patch)        patch 可以有 name、meal、date、multiplier、nutrients；改日期會一起改關聯
  *     mealsInRange(start, end)     [{ id, date, meal, name, baseName, multiplier, nutrients }]
+ *     allMeals()                   全部的飲食明細（匯出用）
  *     archiveMeal(id, archived)    封存（移到垃圾桶）或還原
  *   食物庫
  *     findFoods(name, mode)        mode：'exact'、'auto'、'contains'，回傳 [{ id, name, nutrients }]
+ *     allFoods()                   整個食物庫（匯出用）
  *     createFood(name, nutrients)  回傳 ID
  *     archiveFood(id, archived)
  *   其他

@@ -213,3 +213,12 @@ test('暫停、恢復、刪除我的資料', () => {
   assert.equal(one('刪除 2').type, 'mealDelete');
   assert.equal(one('刪除上一筆').type, 'undo');
 });
+
+test('匯出指令', () => {
+  assert.deepEqual(one('匯出'), { type: 'export' });
+  assert.deepEqual(one('匯出 飲食'), { type: 'export', item: 'meals' });
+  assert.deepEqual(one('匯出每日'), { type: 'export', item: 'daily' });
+  assert.deepEqual(one('匯出 食物庫'), { type: 'export', item: 'foods' });
+  assert.deepEqual(one('匯出 全部'), { type: 'export', item: 'all' });
+  assert.equal(one('匯出 照片').type, 'error');
+});

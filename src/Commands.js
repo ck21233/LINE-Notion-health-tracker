@@ -35,6 +35,7 @@ const HELP_TEXT = [
   '🗒 備註 今天聚餐',
   '📈 圖表：體重圖、熱量圖、營養圖、生活圖（可加天數，例如 體重圖 90）',
   '',
+  '📦 匯出：下載自己的資料（CSV）',
   '⏸ 暫停／恢復：暫時停用，資料保留',
   '🗑 刪除我的資料：刪除所有紀錄並取消開通',
 ].join('\n');
@@ -147,6 +148,8 @@ function runCommand_(ctx, cmd, date) {
       return deleteMeCommand_(ctx, date);
     case 'confirmDelete':
       return confirmDeleteCommand_(ctx);
+    case 'export':
+      return exportCommand_(ctx, cmd);
     case 'invite':
       // 管理員指令：其他人傳了就當作看不懂
       if (ctx.role !== 'admin') return runCommand_(ctx, { type: 'unknown', text: cmd.text }, date);

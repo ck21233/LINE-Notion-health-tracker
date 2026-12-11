@@ -18,20 +18,23 @@ const INVITE_CLAIM_MINUTES_ = 5;
 
 // ---------- 邀請碼 ----------
 
-/** 產生邀請碼：用 UUID 的隨機位元組，拒絕取樣避免分布不均 */
-function newInviteCode_() {
-  const chars = CONFIG.INVITE_CHARS;
+/** 隨機字串：用 UUID 的隨機位元組，拒絕取樣避免分布不均（邀請碼、匯出連結代碼共用） */
+function randomString_(chars, length) {
   const limit = 256 - (256 % chars.length);
-  let code = '';
-  while (code.length < CONFIG.INVITE_LENGTH) {
+  let out = '';
+  while (out.length < length) {
     const hex = Utilities.getUuid().replace(/-/g, '');
-    for (let i = 0; i < 16 && code.length < CONFIG.INVITE_LENGTH; i++) {
+    for (let i = 0; i < 16 && out.length < length; i++) {
       if (i === 6 || i === 8) continue; // UUID 的版本與變體位元組不是隨機的
       const b = parseInt(hex.substr(i * 2, 2), 16);
-      if (b < limit) code += chars[b % chars.length];
+      if (b < limit) out += chars[b % chars.length];
     }
   }
-  return code;
+  return out;
+}
+
+function newInviteCode_() {
+  return randomString_(CONFIG.INVITE_CHARS, CONFIG.INVITE_LENGTH);
 }
 
 /** 使用者輸入的文字看起來像邀請碼就回傳正規化的碼（大寫、去空白），否則回傳 null */

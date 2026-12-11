@@ -142,6 +142,14 @@ function parseCommand_(t) {
   if (/^刪除我的(資料|帳號|紀錄)$/.test(t)) return { type: 'deleteMe' };
   if (t === '確認刪除') return { type: 'confirmDelete' };
   if (t === '暫停') return { type: 'pause' };
+  const ex = t.match(/^匯出\s*(.*)$/);
+  if (ex) {
+    const word = ex[1].trim();
+    if (!word) return { type: 'export' };
+    const item = EXPORT_WORDS_[word];
+    if (item) return { type: 'export', item: item };
+    return { type: 'error', message: '可以匯出：飲食、每日、食物庫、全部，例如：匯出 飲食' };
+  }
   if (t === '恢復') return { type: 'resume' };
 
   let inv = t.match(/^邀請(?!列表)\s*(.*)$/);
@@ -245,6 +253,13 @@ function parseEdit_(t) {
   if (m) return { type: 'listMode', mode: m[1] === '文字' ? 'text' : 'card' };
   return null;
 }
+
+const EXPORT_WORDS_ = {
+  飲食: 'meals', 飲食明細: 'meals', 吃的: 'meals',
+  每日: 'daily', 每日紀錄: 'daily', 身體數據: 'daily',
+  食物庫: 'foods', 食物: 'foods',
+  全部: 'all', 所有: 'all',
+};
 
 const CHART_KINDS_ = {
   體重: 'weight', 體脂: 'weight', 熱量: 'kcal', 營養: 'macros', 營養素: 'macros', 三大營養素: 'macros',

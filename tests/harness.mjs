@@ -277,7 +277,16 @@ export function loadApp({ notion, now }) {
         throw new Error('unexpected fetch ' + url);
       },
     },
-    ContentService: { createTextOutput: (t) => ({ text: t }) },
+    ContentService: {
+      MimeType: { CSV: 'text/csv' },
+      createTextOutput: (t) => {
+        const o = { text: t };
+        o.setMimeType = (m) => ((o.mime = m), o);
+        o.downloadAsFile = (n) => ((o.file = n), o);
+        return o;
+      },
+    },
+    ScriptApp: { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/FAKE/exec' }) },
     Charts: makeFakeCharts(),
     DriveApp: makeFakeDrive(),
   };

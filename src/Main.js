@@ -22,7 +22,10 @@ function doPost(e) {
   return ContentService.createTextOutput('OK');
 }
 
-function doGet() {
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  // 匯出的下載連結：?export=<代碼>&file=meals（Export.js）
+  if (p.export) return exportDownload_(p.export, p.file);
   return ContentService.createTextOutput('LINE 健康紀錄 Bot 運作中');
 }
 
