@@ -3,7 +3,7 @@
  *
  *   setupCheck             檢查 token、資料庫、欄位名稱是否都對得上
  *   setupAddMissingColumns 在「飲食明細」「食物庫」補上缺少的營養素欄位（例如飽和脂肪、添加糖）和「份量」欄位
- *   setupCreateDatabases   幫新使用者（朋友、家人）在 Notion 建好三個資料庫
+ *   setupCreateDatabases   在 Notion 建好三個資料庫；自己部署時會順便把 ADMIN_USER_IDS 的人登記成管理員
  *   testMessage            模擬傳一則 LINE 訊息，不必真的用手機測
  */
 
@@ -120,6 +120,8 @@ function setupAddMissingColumns() {
 /**
  * 幫新使用者建立三個資料庫（含關聯與加總）。
  * 步驟：
+ * 自己部署時：先在 ADMIN_USER_IDS 填自己的 User ID，執行後會直接把你登記成管理員。
+ * 幫別人手動建立時（一般請改用邀請碼，見 docs/SHARING.md）：
  *   1. 請對方在自己的 Notion 建一個空白頁面，並在「⋯ → 連線」加入 integration
  *      （如果是對方自己的 Notion，請他建立自己的 integration，把 token 給你放進設定的 notionToken）
  *   2. 把該頁面網址填進指令碼屬性 SETUP_PARENT_PAGE（若用對方的 token，再填 SETUP_NOTION_TOKEN）
@@ -131,6 +133,23 @@ function setupCreateDatabases() {
   if (!parent) throw new Error('請先在指令碼屬性填 SETUP_PARENT_PAGE（Notion 頁面網址）');
   const token = props.getProperty('SETUP_NOTION_TOKEN') || props.getProperty('NOTION_TOKEN');
   const dbs = createHealthDatabases_(token, parent);
+
+  // 自己部署：ADMIN_USER_IDS 填了、而且這個人還沒登記，就直接把他登記成管理員，不用手動貼設定
+  const adminId = fixedAdminIds_()[0];
+  if (!props.getProperty('SETUP_NOTION_TOKEN') && adminId && !getUser_(adminId)) {
+    saveUser_(adminId, {
+      name: props.getProperty('DATA_OWNER_NAME') || '我',
+      role: 'admin',
+      status: 'active',
+      daily: dbs.daily,
+      meal: dbs.meal,
+      food: dbs.food,
+      createdAt: new Date().toISOString(),
+    });
+    console.log('✅ 三個資料庫都建好了，也已經把 ' + adminId + ' 登記成管理員！\n' +
+      '完成後可以刪掉 SETUP_PARENT_PAGE。接著照 SETUP.md 第 6 步部署。');
+    return;
+  }
 
   const entry = { name: '（名字）', role: 'member', status: 'active', daily: dbs.daily, meal: dbs.meal, food: dbs.food };
   if (props.getProperty('SETUP_NOTION_TOKEN')) entry.notionToken = '（對方的 Notion token）';

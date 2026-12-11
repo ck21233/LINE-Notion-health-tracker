@@ -8,7 +8,7 @@
 2. 建立 LINE Bot（Messaging API channel）
 3. 建立 Google Apps Script 專案、放入程式
 4. 填寫指令碼屬性（各種 token）
-5. 建立資料庫、登記使用者
+5. 建立資料庫（順便登記你自己）
 6. 部署成網頁應用程式，把網址填回 LINE
 7. 測試
 
@@ -48,7 +48,8 @@
    - **加入好友的歡迎訊息**：關閉（Bot 會自己回）
    - **自動回應訊息**：關閉
    - **Webhook**：開啟
-6. 在 **Basic settings** 分頁最下面可以看到 **Your user ID**（`U` 開頭），第 5 步會用到
+6. 在 **Basic settings** 分頁最下面可以看到 **Your user ID**（`U` 開頭），第 4 步會用到
+7. （選填）**Messaging API** 分頁的 **Bot basic ID**（`@` 開頭），之後邀請家人朋友時會用到
 
 ---
 
@@ -101,12 +102,14 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 | `NOTION_TOKEN` | 第 1 步的 integration secret |
 | `WEBHOOK_KEY` | 自己想一串隨機英數字，例如 `k8Fq2mZx91` |
 | `SETUP_PARENT_PAGE` | 第 1-2 步的 Notion 頁面網址（建完資料庫後可以刪掉） |
+| `ADMIN_USER_IDS` | 你的 User ID（第 2 步第 6 點，`U` 開頭）。第 5 步會用它登記你自己；列在這裡的人永遠是管理員 |
+| `DATA_OWNER_NAME` | 你的名字。Bot 會用它稱呼你，邀請別人時也會告訴對方資料存在誰的 Notion |
 
 > 這些值只存在你的 Apps Script 專案裡，不在程式碼中，所以程式碼可以公開放在 GitHub。
 
 ---
 
-## 5. 建立資料庫、登記使用者
+## 5. 建立資料庫（順便登記你自己）
 
 ### 5-1 自動建立三個資料庫
 
@@ -117,28 +120,14 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
    - **食物庫**：常吃的食物和營養值，Bot 找不到的新食物會自動存進來
    - **每日健康紀錄**：每天一頁，記錄體重、喝水、睡眠、運動，並自動加總當天的營養素
    - **飲食明細**：每吃一樣東西一筆，關聯到當天的每日紀錄
-4. 「執行紀錄」會印出要新增的指令碼屬性，例如：
+4. 因為第 4 步填了 `ADMIN_USER_IDS`，執行紀錄會顯示「已經把 U… 登記成管理員」，**不用手動貼任何設定**。
+   （背後是新增了一個指令碼屬性 `user:<你的 User ID>`，裡面記著你的三個資料庫）
 
-   ```
-   屬性：user:換成對方的LINE_User_ID
-   值：{"name":"（名字）","role":"member","status":"active","daily":"....","meal":"....","food":"...."}
-   ```
-
-### 5-2 登記使用者
-
-在指令碼屬性新增上面那一筆，並修改三個地方：
-
-- 屬性名稱的 `換成對方的LINE_User_ID` 換成你自己的 User ID（第 2 步第 6 點），例如 `user:U1234567890abcdef1234567890abcdef`
-- `name` 填你的名字
-- `role` 改成 `admin`（你是管理員）
-
-另外新增指令碼屬性 `ADMIN_USER_IDS`，值也填你的 User ID。這裡列出的人永遠是管理員，萬一在 Bot 裡不小心把管理員都取消了，還能用它救回來。
+完成後可以刪掉 `SETUP_PARENT_PAGE`。要讓家人朋友一起用，請看 [SHARING.md](SHARING.md)（用邀請碼，對方不用碰任何設定）。
 
 > 舊版教學用的是一個 `USERS` 屬性（所有人寫在同一段 JSON）。照舊方式填也可以，Bot 第一次收到訊息時會自動拆成一人一筆，原本的內容改名成 `USERS_BACKUP_<日期>` 保留，第一個人會成為管理員。
 
-完成後可以刪掉 `SETUP_PARENT_PAGE`。要讓家人朋友一起用，請看 [SHARING.md](SHARING.md)。
-
-### 5-3 檢查設定
+### 5-2 檢查設定
 
 函式選單選 `setupCheck` → 執行，看「執行紀錄」：
 
@@ -185,7 +174,9 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 | `體重 65.5` | 記到今天的每日健康紀錄 |
 | `今天` | 今日小結與目標進度 |
 | `撤銷` | 刪除上一筆 |
+| `修改` | 列出今天的紀錄，每一筆都能刪除、改份量／餐別／日期 |
 | `體重圖` | 至少要有 2 天的體重才會畫圖 |
+| `匯出` | 選擇項目後拿到 CSV 下載連結 |
 
 也可以不用手機：修改 `Setup.js` 最上面的 `TEST_TEXT`，執行 `testMessage`，在執行紀錄看回覆內容。
 
@@ -194,7 +185,8 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 | 狀況 | 解法 |
 |---|---|
 | Bot 完全沒反應 | Webhook URL 的 `?key=` 跟 `WEBHOOK_KEY` 不一樣；或忘了開「Use webhook」；或改程式後沒有部署新版本。到 Apps Script 左側「執行作業」看有沒有 `doPost` 的紀錄和錯誤 |
-| 回覆「還沒幫你開通」 | 用它回覆的 User ID 新增指令碼屬性 `user:<User ID>` |
+| 回覆「請輸入管理員給你的邀請碼」 | 你還沒登記。傳 `我的id` 確認 User ID 和 `ADMIN_USER_IDS` 填的一樣，再執行一次 `setupCreateDatabases`；或照 [SHARING.md 的手動登記](SHARING.md#手動登記進階) |
+| 傳 `說明` 沒看到「👑 管理員指令」 | 你不是管理員：把你的 User ID 加進 `ADMIN_USER_IDS` |
 | 「Could not find database」 | Notion 頁面沒有在「連線」加入 integration，或 ID 貼錯 |
 | 「xxx is not a property that exists」 | 欄位名稱對不上，執行 `setupCheck` 看是哪個欄位，修改 `Config.js` |
 | `user:… 不是正確的 JSON`、`USERS 不是正確的 JSON` | 通常是少了或多了逗號、引號用到全形 `“ ”`，貼到 <https://jsonlint.com/> 檢查 |
@@ -205,7 +197,11 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 
 ## 附錄：沿用現有的資料庫
 
-如果你已經有自己的資料庫，可以跳過第 5-1 步，直接把三個資料庫的網址填進 `user:<你的 User ID>` 的 `daily`、`meal`、`food`。
+如果你已經有自己的資料庫，可以跳過第 5-1 步，新增指令碼屬性 `user:<你的 User ID>`，值是：
+
+```json
+{"name": "你的名字", "role": "admin", "status": "active", "daily": "每日健康紀錄的網址", "meal": "飲食明細的網址", "food": "食物庫的網址"}
+```
 
 ### 取得資料庫網址
 
@@ -248,5 +244,5 @@ Apps Script 左側「專案設定（齒輪）」→ 最下面「指令碼屬性�
 | 營養素欄位（同飲食明細） | 數字 | 至少要有熱量 |
 | 分類、品牌、重量(g)、資料來源 | 任意 | 選填，程式不會用到 |
 
-缺少營養素欄位時，填好 `USERS` 後執行 `setupAddMissingColumns`，會自動在飲食明細和食物庫補上。
+缺少營養素欄位時，登記好之後執行 `setupAddMissingColumns`，會自動在飲食明細和食物庫補上。
 之後如果「每日健康紀錄」有對應的加總欄位（例如總飽和脂肪），記得到 Notion 確認它加總的是飲食明細的正確欄位。

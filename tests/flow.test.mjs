@@ -1291,3 +1291,25 @@ test('不存：數值確認後仍不存；多行只影響寫了的那一行', ()
   assert.ok(!foods().includes('便當'));
   assert.ok(foods().includes('豆漿'));
 });
+
+// ---------------- 設定工具 ----------------
+
+test('setupCreateDatabases：有 ADMIN_USER_IDS 就直接登記成管理員；已登記就只印設定', () => {
+  const notion = makeFakeNotion();
+  const app = loadApp({ notion, now: NOON });
+  const page = notion.addPage('健康紀錄');
+  app.props.NOTION_TOKEN = 'notion-token';
+  app.props.SETUP_PARENT_PAGE = page.id;
+  app.props.ADMIN_USER_IDS = UID;
+  app.props.DATA_OWNER_NAME = '小華';
+  app.run('setupCreateDatabases()');
+  const u = JSON.parse(app.props['user:' + UID]);
+  assert.equal(u.name, '小華');
+  assert.equal(u.role, 'admin');
+  assert.ok(u.daily && u.meal && u.food);
+  assert.equal(Object.values(notion.dbs).length, 3);
+
+  app.run('setupCreateDatabases()');
+  assert.equal(JSON.parse(app.props['user:' + UID]).daily, u.daily, '已登記的人不會被覆蓋');
+  assert.equal(Object.keys(app.props).filter((k) => k.startsWith('user:')).length, 1);
+});

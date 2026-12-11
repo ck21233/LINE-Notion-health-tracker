@@ -88,12 +88,13 @@ src/                 ← 上傳到 Apps Script 的程式（clasp 的 rootDir）
   Setup.js           setupCheck／setupAddMissingColumns／setupCreateDatabases／testMessage
 tests/               Node 測試（模擬 Notion、LINE 和 Apps Script 環境）
 docs/SETUP.md        從零開始設定教學
-docs/SHARING.md      分享給家人朋友
+docs/SHARING.md      分享給家人朋友（邀請碼、管理員指令）
+docs/specs/          功能規格：01 補登與修改、02 邀請碼開通與自助功能
 ```
 
 ## 開始使用
 
-照 [docs/SETUP.md](docs/SETUP.md) 一步一步做。要分享給家人朋友請看 [docs/SHARING.md](docs/SHARING.md)。
+照 [docs/SETUP.md](docs/SETUP.md) 一步一步做。要分享給家人朋友請看 [docs/SHARING.md](docs/SHARING.md)：用邀請碼，對方加好友、輸入邀請碼、按同意就能開始用，不用碰任何設定。
 
 ## 開發
 
